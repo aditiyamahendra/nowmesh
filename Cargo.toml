@@ -1,0 +1,47 @@
+[package]
+name = "nowmesh"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Coordinator-free multi-hop ESP-NOW mesh firmware with Home Assistant MQTT sync"
+
+[dependencies]
+esp-hal = { version = "=1.0.0", features = ["esp32c3", "unstable"] }
+esp-rtos = { version = "0.2.0", features = ["esp32c3", "embassy", "esp-radio", "esp-alloc"] }
+esp-radio = { version = "0.17.0", features = ["esp32c3", "wifi", "esp-now", "esp-alloc", "unstable"] }
+esp-alloc = { version = "0.9.0", features = ["esp32c3"] }
+esp-bootloader-esp-idf = { version = "0.4.0", features = ["esp32c3"] }
+esp-println = { version = "0.16.0", features = ["esp32c3", "log-04"] }
+esp-backtrace = { version = "0.18.0", features = ["esp32c3", "panic-handler", "println"] }
+esp-storage = { version = "0.8.0", features = ["esp32c3"] }
+
+embassy-executor = "0.9.1"
+embassy-time = "0.5.0"
+embassy-sync = "0.7.2"
+embassy-futures = "0.1.2"
+embassy-embedded-hal = "0.5.0"
+embassy-net = { version = "0.7.1", features = ["tcp", "udp", "dhcpv4", "dns", "medium-ethernet", "proto-ipv4"] }
+
+embedded-storage = "0.3"
+embedded-io-async = "0.6.1"
+heapless = { version = "0.8", features = ["serde"] }
+serde = { version = "1.0", default-features = false, features = ["derive"] }
+postcard = { version = "1.1", default-features = false }
+hmac = { version = "0.12", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+log = "0.4"
+
+[profile.dev]
+opt-level = "s"
+
+[profile.dev.package.esp-hal]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+debug = 2
+debug-assertions = false
+incremental = false
+lto = "fat"
+opt-level = "s"
+overflow-checks = false
