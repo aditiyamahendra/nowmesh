@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::portal::{PortalConfig, PortalEndpoint, PortalEndpointKind};
+use crate::pzem::DEFAULT_PZEM_ADDR;
+
 pub const MAX_ENDPOINTS: usize = 8;
 pub const CONFIG_PARTITION_OFFSET: u32 = 0xC000;
 const CONFIG_MAGIC: u32 = 0x4E4D_4346; // "NMCF"
@@ -57,6 +60,18 @@ pub enum EndpointProfile {
         restore_mode: RestoreMode,
         pulse_ms: u16, // 0 = standard latching relay, >0 = auto-off pulse
     },
+    /// PZEM-004T v4.0 AC power & energy meter over 3.3V UART Modbus-RTU.
+    PowerMeter {
+        tx_gpio: u8,
+        rx_gpio: u8,
+        modbus_addr: u8,
+    },
+    /// Standard latching wall rocker switch (toggles target on every debounced flip).
+    RockerInput {
+        switch_gpio: u8,
+        target_node: u8,
+        target_ep: u8,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,6 +80,9 @@ pub struct NodeConfig {
     pub net_id: u16,
     pub net_key: [u8; 16],
     pub boot_epoch: u8,
+    pub can_relay: bool,
+    pub heartbeat_sec: u16,
+    pub udp_bridge: bool,
     pub wifi_channel: u8, // Fixed channel (1, 6, or 11) matching router
     pub wifi_ssid: heapless::String<32>,
     pub wifi_pass: heapless::String<64>,
@@ -83,7 +101,7 @@ impl NodeConfig {
         endpoints[0] = EndpointProfile::MomentaryInput {
             button_gpio: 3,
             led_gpio: 6,
-            led_mode: LedMode::FollowState,
+            led_mode: LedMode::NightLocator,
             target_node: 2,
             target_ep: 1,
             double_press_scene: 1,
@@ -91,7 +109,7 @@ impl NodeConfig {
         endpoints[1] = EndpointProfile::MomentaryInput {
             button_gpio: 4,
             led_gpio: 7,
-            led_mode: LedMode::FollowState,
+            led_mode: LedMode::NightLocator,
             target_node: 3,
             target_ep: 1,
             double_press_scene: 1,
@@ -99,7 +117,7 @@ impl NodeConfig {
         endpoints[2] = EndpointProfile::MomentaryInput {
             button_gpio: 5,
             led_gpio: 10,
-            led_mode: LedMode::FollowState,
+            led_mode: LedMode::NightLocator,
             target_node: 4,
             target_ep: 1,
             double_press_scene: 1,
@@ -110,6 +128,9 @@ impl NodeConfig {
             net_id: 0x4E4D,
             net_key: *b"NowMeshDefaultK!",
             boot_epoch: 1,
+            can_relay: true,
+            heartbeat_sec: 30,
+            udp_bridge: false,
             wifi_channel: 6,
             wifi_ssid: heapless::String::new(),
             wifi_pass: heapless::String::new(),
@@ -143,6 +164,9 @@ impl NodeConfig {
             net_id: 0x4E4D,
             net_key: *b"NowMeshDefaultK!",
             boot_epoch: 1,
+            can_relay: true,
+            heartbeat_sec: 30,
+            udp_bridge: false,
             wifi_channel: 6,
             wifi_ssid: heapless::String::new(),
             wifi_pass: heapless::String::new(),
@@ -157,6 +181,191 @@ impl NodeConfig {
 
     pub fn is_provisioned(&self) -> bool {
         self.node_id > 0 && self.node_id < 0xFF
+    }
+
+    pub fn to_portal_config(&self) -> PortalConfig {
+        let mut p = PortalConfig {
+            net_id: self.net_id,
+            node_id: self.node_id,
+            net_key: self.net_key,
+            can_relay: self.can_relay,
+            heartbeat_sec: self.heartbeat_sec,
+            udp_bridge: self.udp_bridge,
+            wifi_ssid: [0; 32],
+            wifi_ssid_len: 0,
+            wifi_pass: [0; 64],
+            wifi_pass_len: 0,
+            mqtt_host: [0; 64],
+            mqtt_host_len: 0,
+            mqtt_port: self.mqtt_port,
+            mqtt_user: [0; 32],
+            mqtt_user_len: 0,
+            mqtt_pass: [0; 32],
+            mqtt_pass_len: 0,
+            endpoints: [PortalEndpoint {
+                kind: PortalEndpointKind::Unused,
+                gpio: 255,
+                rx_gpio: 255,
+                led_gpio: 255,
+                active_low: true,
+                target_node: self.node_id,
+                target_ep: 0,
+            }; 8],
+        };
+
+        copy_to_arr(self.wifi_ssid.as_bytes(), &mut p.wifi_ssid, &mut p.wifi_ssid_len);
+        copy_to_arr(self.wifi_pass.as_bytes(), &mut p.wifi_pass, &mut p.wifi_pass_len);
+        copy_to_arr(self.mqtt_host.as_bytes(), &mut p.mqtt_host, &mut p.mqtt_host_len);
+        copy_to_arr(self.mqtt_user.as_bytes(), &mut p.mqtt_user, &mut p.mqtt_user_len);
+        copy_to_arr(self.mqtt_pass.as_bytes(), &mut p.mqtt_pass, &mut p.mqtt_pass_len);
+
+        for (i, ep) in self.endpoints.iter().enumerate() {
+            p.endpoints[i] = match *ep {
+                EndpointProfile::Unused => PortalEndpoint {
+                    kind: PortalEndpointKind::Unused,
+                    gpio: 255,
+                    rx_gpio: 255,
+                    led_gpio: 255,
+                    active_low: true,
+                    target_node: self.node_id,
+                    target_ep: 0,
+                },
+                EndpointProfile::MomentaryInput {
+                    button_gpio,
+                    led_gpio,
+                    target_node,
+                    target_ep,
+                    ..
+                } => PortalEndpoint {
+                    kind: PortalEndpointKind::MomentaryInput,
+                    gpio: button_gpio,
+                    rx_gpio: 255,
+                    led_gpio,
+                    active_low: true,
+                    target_node,
+                    target_ep,
+                },
+                EndpointProfile::BinaryOutput {
+                    relay_gpio,
+                    active_low,
+                    ..
+                } => PortalEndpoint {
+                    kind: PortalEndpointKind::BinaryOutput,
+                    gpio: relay_gpio,
+                    rx_gpio: 255,
+                    led_gpio: 255,
+                    active_low,
+                    target_node: self.node_id,
+                    target_ep: 0,
+                },
+                EndpointProfile::PowerMeter {
+                    tx_gpio, rx_gpio, ..
+                } => PortalEndpoint {
+                    kind: PortalEndpointKind::PowerMeter,
+                    gpio: tx_gpio,
+                    rx_gpio,
+                    led_gpio: 255,
+                    active_low: true,
+                    target_node: self.node_id,
+                    target_ep: 0,
+                },
+                EndpointProfile::RockerInput {
+                    switch_gpio,
+                    target_node,
+                    target_ep,
+                } => PortalEndpoint {
+                    kind: PortalEndpointKind::RockerInput,
+                    gpio: switch_gpio,
+                    rx_gpio: 255,
+                    led_gpio: 255,
+                    active_low: true,
+                    target_node,
+                    target_ep,
+                },
+            };
+        }
+        p
+    }
+
+    pub fn apply_portal_config(&mut self, p: &PortalConfig) {
+        if p.net_id > 0 && p.net_id < 0xFFFF {
+            self.net_id = p.net_id;
+        }
+        if p.node_id > 0 && p.node_id < 0xFF {
+            self.node_id = p.node_id;
+        }
+        self.net_key = p.net_key;
+        self.can_relay = p.can_relay;
+        self.heartbeat_sec = p.heartbeat_sec;
+        self.udp_bridge = p.udp_bridge;
+        self.mqtt_port = p.mqtt_port;
+
+        assign_hstr(&mut self.wifi_ssid, &p.wifi_ssid[..p.wifi_ssid_len as usize]);
+        assign_hstr(&mut self.wifi_pass, &p.wifi_pass[..p.wifi_pass_len as usize]);
+        assign_hstr(&mut self.mqtt_host, &p.mqtt_host[..p.mqtt_host_len as usize]);
+        assign_hstr(&mut self.mqtt_user, &p.mqtt_user[..p.mqtt_user_len as usize]);
+        assign_hstr(&mut self.mqtt_pass, &p.mqtt_pass[..p.mqtt_pass_len as usize]);
+
+        for (i, pep) in p.endpoints.iter().enumerate() {
+            let pin = pep.gpio;
+            let t_node = if pep.target_node == 0 { self.node_id } else { pep.target_node };
+            self.endpoints[i] = match pep.kind {
+                PortalEndpointKind::Unused => EndpointProfile::Unused,
+                PortalEndpointKind::MomentaryInput => match self.endpoints[i] {
+                    EndpointProfile::MomentaryInput {
+                        double_press_scene,
+                        ..
+                    } => EndpointProfile::MomentaryInput {
+                        button_gpio: pin,
+                        led_gpio: pep.led_gpio,
+                        led_mode: LedMode::NightLocator,
+                        target_node: t_node,
+                        target_ep: pep.target_ep,
+                        double_press_scene,
+                    },
+                    _ => EndpointProfile::MomentaryInput {
+                        button_gpio: pin,
+                        led_gpio: pep.led_gpio,
+                        led_mode: LedMode::NightLocator,
+                        target_node: t_node,
+                        target_ep: pep.target_ep,
+                        double_press_scene: 0,
+                    },
+                },
+                PortalEndpointKind::BinaryOutput => match self.endpoints[i] {
+                    EndpointProfile::BinaryOutput {
+                        restore_mode,
+                        pulse_ms,
+                        ..
+                    } => EndpointProfile::BinaryOutput {
+                        relay_gpio: pin,
+                        active_low: pep.active_low,
+                        restore_mode,
+                        pulse_ms,
+                    },
+                    _ => EndpointProfile::BinaryOutput {
+                        relay_gpio: pin,
+                        active_low: pep.active_low,
+                        restore_mode: RestoreMode::AlwaysOff,
+                        pulse_ms: 0,
+                    },
+                },
+                PortalEndpointKind::PowerMeter => {
+                    let tx = if pin == 255 { 4 } else { pin };
+                    let rx = if pep.rx_gpio != 255 { pep.rx_gpio } else if tx == 4 { 5 } else { 4 };
+                    EndpointProfile::PowerMeter {
+                        tx_gpio: tx,
+                        rx_gpio: rx,
+                        modbus_addr: DEFAULT_PZEM_ADDR,
+                    }
+                }
+                PortalEndpointKind::RockerInput => EndpointProfile::RockerInput {
+                    switch_gpio: pin,
+                    target_node: t_node,
+                    target_ep: pep.target_ep,
+                },
+            };
+        }
     }
 
     /// Serializes config with a 4-byte magic header, 2-byte length, and trailing CRC-32.
@@ -206,4 +415,21 @@ impl NodeConfig {
         }
         postcard::from_bytes(&buf[6..crc_offset]).ok()
     }
+}
+
+fn copy_to_arr(src: &[u8], dst: &mut [u8], len: &mut u8) {
+    let n = src.len().min(dst.len());
+    dst[..n].copy_from_slice(&src[..n]);
+    *len = n as u8;
+}
+
+fn assign_hstr<const N: usize>(dst: &mut heapless::String<N>, bytes: &[u8]) {
+    dst.clear();
+    if let Ok(s) = core::str::from_utf8(bytes) {
+        let _ = dst.push_str(s);
+    }
+}
+
+pub const fn is_safe_gpio(pin: u8) -> bool {
+    matches!(pin, 0 | 1 | 3 | 4 | 5 | 6 | 7 | 10 | 20 | 21 | 255)
 }

@@ -1,11 +1,20 @@
+pub mod power_meter;
+
 use embassy_time::{Duration, Instant};
-use esp_hal::gpio::{Input, Level, Output};
+use esp_hal::gpio::{AnyPin, Input, Level, Output};
+use esp_hal::peripherals::UART1;
+use esp_hal::uart::{Config as UartConfig, Uart};
 use heapless::Vec;
 
 use crate::config::{EndpointProfile, LedMode, NodeConfig, MAX_ENDPOINTS};
+use crate::endpoints::power_meter::{PowerMeterRunner, POWER_CMD_CH};
+use crate::portal_trigger::SwitchTrigger;
 use crate::protocol::{Gesture, Payload, BROADCAST_NODE};
+use crate::pzem::{PowerReading, PzemDriver};
+use crate::PORTAL_REQ_CH;
 
 const DEBOUNCE_MS: u64 = 25;
+const ROCKER_DEBOUNCE_MS: u64 = 45;
 const DOUBLE_CLICK_MS: u64 = 280;
 const LONG_PRESS_MS: u64 = 650;
 
@@ -29,6 +38,14 @@ struct ButtonTracker {
 }
 
 #[derive(Default)]
+struct RockerTracker {
+    initialized: bool,
+    stable_closed: bool,
+    raw_last: bool,
+    last_edge: Option<Instant>,
+}
+
+#[derive(Default)]
 struct RelayTracker {
     is_on: bool,
     pulse_deadline: Option<Instant>,
@@ -39,7 +56,10 @@ pub struct EndpointSlot<'d> {
     input: Option<Input<'d>>,
     output: Option<Output<'d>>,
     btn: ButtonTracker,
+    rocker: RockerTracker,
     relay: RelayTracker,
+    last_power: Option<PowerReading>,
+    portal_trigger: Option<SwitchTrigger>,
 }
 
 impl<'d> EndpointSlot<'d> {
@@ -49,28 +69,53 @@ impl<'d> EndpointSlot<'d> {
             input: None,
             output: None,
             btn: ButtonTracker::default(),
+            rocker: RockerTracker::default(),
             relay: RelayTracker::default(),
+            last_power: None,
+            portal_trigger: None,
         }
     }
 
     pub fn init_momentary(
         profile: EndpointProfile,
         input: Input<'d>,
-        mut output: Output<'d>,
+        mut output: Option<Output<'d>>,
         led_mode: LedMode,
     ) -> Self {
-        let initial_led = match led_mode {
-            LedMode::FollowState => Level::Low,
-            LedMode::NightLocator => Level::High,
-        };
-        output.set_level(initial_led);
+        if let Some(out) = output.as_mut() {
+            let initial_led = match led_mode {
+                LedMode::FollowState => Level::Low,
+                LedMode::NightLocator => Level::High,
+            };
+            out.set_level(initial_led);
+        }
+
+        let initial_high = input.is_high();
 
         Self {
             profile,
             input: Some(input),
-            output: Some(output),
+            output,
             btn: ButtonTracker::default(),
+            rocker: RockerTracker::default(),
             relay: RelayTracker::default(),
+            last_power: None,
+            portal_trigger: Some(SwitchTrigger::new(true, true, initial_high)),
+        }
+    }
+
+    pub fn init_rocker(profile: EndpointProfile, input: Input<'d>) -> Self {
+        let initial_high = input.is_high();
+
+        Self {
+            profile,
+            input: Some(input),
+            output: None,
+            btn: ButtonTracker::default(),
+            rocker: RockerTracker::default(),
+            relay: RelayTracker::default(),
+            last_power: None,
+            portal_trigger: Some(SwitchTrigger::new(false, true, initial_high)),
         }
     }
 
@@ -86,10 +131,26 @@ impl<'d> EndpointSlot<'d> {
             input: None,
             output: Some(output),
             btn: ButtonTracker::default(),
+            rocker: RockerTracker::default(),
             relay: RelayTracker {
                 is_on: initial_on,
                 pulse_deadline: None,
             },
+            last_power: None,
+            portal_trigger: None,
+        }
+    }
+
+    pub fn init_power_meter(profile: EndpointProfile) -> Self {
+        Self {
+            profile,
+            input: None,
+            output: None,
+            btn: ButtonTracker::default(),
+            rocker: RockerTracker::default(),
+            relay: RelayTracker::default(),
+            last_power: None,
+            portal_trigger: None,
         }
     }
 
@@ -118,17 +179,28 @@ impl<'d> EndpointSlot<'d> {
 
 pub struct EndpointEngine<'d> {
     pub slots: [EndpointSlot<'d>; MAX_ENDPOINTS],
+    pub power_meter: Option<PowerMeterRunner<'d>>,
 }
 
 impl<'d> EndpointEngine<'d> {
-    /// Polls momentary inputs, double-press timeouts, and relay pulse timers.
+    /// Polls momentary inputs, double-press timeouts, relay pulse timers, and async power reports.
     pub fn poll(&mut self, now: Instant, out_cmds: &mut Vec<OutboundCommand, 16>) {
+        while let Ok(cmd) = POWER_CMD_CH.try_receive() {
+            if let Payload::PowerReport(reading) = cmd.payload {
+                let idx = cmd.src_ep.saturating_sub(1) as usize;
+                if idx < MAX_ENDPOINTS {
+                    self.slots[idx].last_power = Some(reading);
+                }
+            }
+            let _ = out_cmds.push(cmd);
+        }
+
         for idx in 0..MAX_ENDPOINTS {
             let ep_num = (idx + 1) as u8;
             let slot = &mut self.slots[idx];
 
             match slot.profile {
-                EndpointProfile::Unused => {}
+                EndpointProfile::Unused | EndpointProfile::PowerMeter { .. } => {}
 
                 EndpointProfile::MomentaryInput {
                     target_node,
@@ -139,6 +211,12 @@ impl<'d> EndpointEngine<'d> {
                     let Some(input) = slot.input.as_ref() else {
                         continue;
                     };
+                    if let Some(pt) = slot.portal_trigger.as_mut() {
+                        if pt.update(input.is_high()) {
+                            let _ = PORTAL_REQ_CH.try_send(());
+                            continue;
+                        }
+                    }
                     let raw_pressed = input.is_low();
 
                     if raw_pressed != slot.btn.raw_last {
@@ -230,6 +308,62 @@ impl<'d> EndpointEngine<'d> {
                     }
                 }
 
+                EndpointProfile::RockerInput {
+                    target_node,
+                    target_ep,
+                    ..
+                } => {
+                    let Some(input) = slot.input.as_ref() else {
+                        continue;
+                    };
+                    if let Some(pt) = slot.portal_trigger.as_mut() {
+                        if pt.update(input.is_high()) {
+                            let _ = PORTAL_REQ_CH.try_send(());
+                            continue;
+                        }
+                    }
+                    let raw_closed = input.is_low();
+
+                    // Capture initial switch position on first poll without firing a toggle
+                    if !slot.rocker.initialized {
+                        slot.rocker.initialized = true;
+                        slot.rocker.stable_closed = raw_closed;
+                        slot.rocker.raw_last = raw_closed;
+                        slot.rocker.last_edge = None;
+                        continue;
+                    }
+
+                    if raw_closed != slot.rocker.raw_last {
+                        slot.rocker.raw_last = raw_closed;
+                        slot.rocker.last_edge = Some(now);
+                    }
+
+                    if let Some(edge) = slot.rocker.last_edge {
+                        if now.duration_since(edge) >= Duration::from_millis(ROCKER_DEBOUNCE_MS)
+                            && raw_closed != slot.rocker.stable_closed
+                        {
+                            slot.rocker.stable_closed = raw_closed;
+                            slot.rocker.last_edge = None;
+
+                            let _ = out_cmds.push(OutboundCommand {
+                                src_ep: ep_num,
+                                dst_node: BROADCAST_NODE,
+                                dst_ep: 0xFF,
+                                payload: Payload::ButtonEvent(Gesture::Single),
+                            });
+
+                            if target_node > 0 && target_ep > 0 {
+                                let _ = out_cmds.push(OutboundCommand {
+                                    src_ep: ep_num,
+                                    dst_node: target_node,
+                                    dst_ep: target_ep,
+                                    payload: Payload::Toggle,
+                                });
+                            }
+                        }
+                    }
+                }
+
                 EndpointProfile::BinaryOutput { active_low, .. } => {
                     if let Some(deadline) = slot.relay.pulse_deadline {
                         if now >= deadline {
@@ -269,7 +403,7 @@ impl<'d> EndpointEngine<'d> {
             let slot = &mut self.slots[idx];
 
             match slot.profile {
-                EndpointProfile::Unused => {}
+                EndpointProfile::Unused | EndpointProfile::RockerInput { .. } => {}
 
                 EndpointProfile::MomentaryInput {
                     target_node,
@@ -354,6 +488,20 @@ impl<'d> EndpointEngine<'d> {
                         });
                     }
                 }
+
+                EndpointProfile::PowerMeter { .. } => {
+                    let addressed = dst_ep == 0xFF || dst_ep == ep_num;
+                    if addressed && matches!(payload, Payload::StateQuery) {
+                        if let Some(reading) = slot.last_power {
+                            let _ = out_cmds.push(OutboundCommand {
+                                src_ep: ep_num,
+                                dst_node: src_node,
+                                dst_ep: src_ep,
+                                payload: Payload::PowerReport(reading),
+                            });
+                        }
+                    }
+                }
             }
         }
     }
@@ -383,7 +531,8 @@ impl<'d> EndpointEngine<'d> {
 /// Builds the runtime endpoint table from stored `NodeConfig` and GPIO peripherals.
 pub fn build_endpoints<'d>(
     cfg: &NodeConfig,
-    mut pins: [Option<esp_hal::gpio::AnyPin<'d>>; 11],
+    mut pins: [Option<AnyPin<'d>>; 22],
+    mut uart1: Option<UART1<'d>>,
 ) -> EndpointEngine<'d> {
     use esp_hal::gpio::{InputConfig, OutputConfig, Pull};
 
@@ -397,8 +546,10 @@ pub fn build_endpoints<'d>(
         EndpointSlot::empty(),
         EndpointSlot::empty(),
     ];
+    let mut power_meter: Option<PowerMeterRunner<'d>> = None;
 
     for (idx, profile) in cfg.endpoints.iter().copied().enumerate() {
+        let ep_num = (idx + 1) as u8;
         match profile {
             EndpointProfile::Unused => {}
             EndpointProfile::MomentaryInput {
@@ -407,12 +558,19 @@ pub fn build_endpoints<'d>(
                 led_mode,
                 ..
             } => {
-                let btn_pin = pins.get_mut(button_gpio as usize).and_then(Option::take);
-                let led_pin = pins.get_mut(led_gpio as usize).and_then(Option::take);
-                if let (Some(bp), Some(lp)) = (btn_pin, led_pin) {
+                if let Some(bp) = pins.get_mut(button_gpio as usize).and_then(Option::take) {
                     let input = Input::new(bp, InputConfig::default().with_pull(Pull::Up));
-                    let output = Output::new(lp, Level::Low, OutputConfig::default());
+                    let output = pins
+                        .get_mut(led_gpio as usize)
+                        .and_then(Option::take)
+                        .map(|lp| Output::new(lp, Level::Low, OutputConfig::default()));
                     slots[idx] = EndpointSlot::init_momentary(profile, input, output, led_mode);
+                }
+            }
+            EndpointProfile::RockerInput { switch_gpio, .. } => {
+                if let Some(sp) = pins.get_mut(switch_gpio as usize).and_then(Option::take) {
+                    let input = Input::new(sp, InputConfig::default().with_pull(Pull::Up));
+                    slots[idx] = EndpointSlot::init_rocker(profile, input);
                 }
             }
             EndpointProfile::BinaryOutput {
@@ -427,13 +585,37 @@ pub fn build_endpoints<'d>(
                         crate::config::RestoreMode::AlwaysOff
                         | crate::config::RestoreMode::RestoreLast => false,
                     };
-                    let output = Output::new(rp, Level::High, OutputConfig::default());
+                    let initial_level = match (initial_on, active_low) {
+                        (true, true) | (false, false) => Level::Low,
+                        (false, true) | (true, false) => Level::High,
+                    };
+                    let output = Output::new(rp, initial_level, OutputConfig::default());
                     slots[idx] =
                         EndpointSlot::init_binary_out(profile, output, active_low, initial_on);
+                }
+            }
+            EndpointProfile::PowerMeter {
+                tx_gpio,
+                rx_gpio,
+                modbus_addr,
+            } => {
+                let tx_pin = pins.get_mut(tx_gpio as usize).and_then(Option::take);
+                let rx_pin = pins.get_mut(rx_gpio as usize).and_then(Option::take);
+                if let (Some(u1), Some(tx), Some(rx)) = (uart1.take(), tx_pin, rx_pin) {
+                    let uart_cfg = UartConfig::default().with_baudrate(9600);
+                    if let Ok(uart) = Uart::new(u1, uart_cfg) {
+                        let async_uart = uart.with_tx(tx).with_rx(rx).into_async();
+                        slots[idx] = EndpointSlot::init_power_meter(profile);
+                        power_meter = Some(PowerMeterRunner {
+                            ep_num,
+                            driver: PzemDriver::new(async_uart, modbus_addr),
+                            heartbeat_ms: (cfg.heartbeat_sec as u64) * 1000,
+                        });
+                    }
                 }
             }
         }
     }
 
-    EndpointEngine { slots }
+    EndpointEngine { slots, power_meter }
 }

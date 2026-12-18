@@ -1,5 +1,30 @@
-/target
-**/*.rs.bk
+# Rust / Cargo build outputs (includes OUT_DIR/portal.html.gz)
+/target/
+
+# Firmware binaries and debug artifacts
 *.bin
 *.elf
+*.map
+
+# Local secrets / environment files
+.env
+.env.*
+
+# Patch and backup residue
+*.bak*
+*.orig
+*.rej
+*.patch
+*.diff
+*~
+
+# Editor / OS clutter
+*.swp
 .DS_Store
+Thumbs.db
+# Uncomment if you don't want to track VS Code tasks/settings
+# .vscode/
+
+**/*.rs.bk
+__pycache__/
+*.pyc

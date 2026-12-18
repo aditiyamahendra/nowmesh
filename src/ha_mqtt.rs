@@ -13,11 +13,13 @@ use log::{info, warn};
 
 use crate::config::{EndpointProfile, NodeConfig, RestoreMode, MAX_ENDPOINTS};
 use crate::protocol::{Gesture, MeshFrame, Payload, DEFAULT_TTL};
+use crate::pzem::PowerReading;
 
 #[derive(Clone, Copy, Debug)]
 pub enum MqttEvent {
     State { ep: u8, on: bool },
     Button { ep: u8, gesture: Gesture },
+    Power { ep: u8, reading: PowerReading },
 }
 
 pub static MQTT_EVENT_CH: Channel<CriticalSectionRawMutex, MqttEvent, 16> = Channel::new();
@@ -88,7 +90,7 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
 
     let mut topic = heapless::String::<96>::new();
     let mut payload = heapless::String::<448>::new();
-    let _ = write!(topic, "nowmesh/{}/status", cfg.node_id);
+    let _ = write!(topic, "nowmesh/{}/{}/status", cfg.net_id, cfg.node_id);
     mqtt_publish(&mut socket, &mut pkt, topic.as_str(), b"online", true).await?;
 
     for (idx, ep_prof) in cfg.endpoints.iter().copied().enumerate() {
@@ -98,34 +100,46 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
             EndpointProfile::BinaryOutput { restore_mode, .. } => {
                 topic.clear();
                 payload.clear();
-                let _ = write!(topic, "homeassistant/light/nowmesh_{}_ep{}/config", cfg.node_id, ep);
+                let _ = write!(topic, "homeassistant/light/nowmesh_{}_{}_ep{}/config", cfg.net_id, cfg.node_id, ep);
                 let _ = write!(
                     payload,
-                    r#"{{"name":"{} EP{}","uniq_id":"nowmesh_{}_ep{}","cmd_t":"nowmesh/{}/ep{}/set","stat_t":"nowmesh/{}/ep{}/state","avty_t":"nowmesh/{}/status","pl_on":"ON","pl_off":"OFF","dev":{{"ids":["nowmesh_{}"],"name":"{}","mf":"NowMesh","mdl":"ESP32-C3"}}}}"#,
-                    cfg.device_name.as_str(), ep, cfg.node_id, ep, cfg.node_id, ep, cfg.node_id, ep, cfg.node_id, cfg.node_id, cfg.device_name.as_str(),
+                    r#"{{"name":"{} EP{}","uniq_id":"nowmesh_{}_{}_ep{}","cmd_t":"nowmesh/{}/{}/ep{}/set","stat_t":"nowmesh/{}/{}/ep{}/state","avty_t":"nowmesh/{}/{}/status","pl_on":"ON","pl_off":"OFF","dev":{{"ids":["nowmesh_{}_{}"],"name":"{}","mf":"NowMesh","mdl":"ESP32-C3"}}}}"#,
+                    cfg.device_name.as_str(), ep,
+                    cfg.net_id, cfg.node_id, ep,
+                    cfg.net_id, cfg.node_id, ep,
+                    cfg.net_id, cfg.node_id, ep,
+                    cfg.net_id, cfg.node_id,
+                    cfg.net_id, cfg.node_id, cfg.device_name.as_str(),
                 );
                 mqtt_publish(&mut socket, &mut pkt, topic.as_str(), payload.as_bytes(), true).await?;
                 topic.clear();
-                let _ = write!(topic, "nowmesh/{}/ep{}/state", cfg.node_id, ep);
+                let _ = write!(topic, "nowmesh/{}/{}/ep{}/state", cfg.net_id, cfg.node_id, ep);
                 let init = if matches!(restore_mode, RestoreMode::AlwaysOn) { b"ON".as_slice() } else { b"OFF".as_slice() };
                 mqtt_publish(&mut socket, &mut pkt, topic.as_str(), init, true).await?;
             }
-            EndpointProfile::MomentaryInput { .. } => {
+            EndpointProfile::MomentaryInput { .. } | EndpointProfile::RockerInput { .. } => {
                 topic.clear();
                 payload.clear();
-                let _ = write!(topic, "homeassistant/sensor/nowmesh_{}_ep{}/config", cfg.node_id, ep);
+                let _ = write!(topic, "homeassistant/sensor/nowmesh_{}_{}_ep{}/config", cfg.net_id, cfg.node_id, ep);
                 let _ = write!(
                     payload,
-                    r#"{{"name":"{} Btn{}","uniq_id":"nowmesh_{}_btn{}","stat_t":"nowmesh/{}/ep{}/event","avty_t":"nowmesh/{}/status","dev":{{"ids":["nowmesh_{}"],"name":"{}","mf":"NowMesh","mdl":"ESP32-C3"}}}}"#,
-                    cfg.device_name.as_str(), ep, cfg.node_id, ep, cfg.node_id, ep, cfg.node_id, cfg.node_id, cfg.device_name.as_str(),
+                    r#"{{"name":"{} Btn{}","uniq_id":"nowmesh_{}_{}_btn{}","stat_t":"nowmesh/{}/{}/ep{}/event","avty_t":"nowmesh/{}/{}/status","dev":{{"ids":["nowmesh_{}_{}"],"name":"{}","mf":"NowMesh","mdl":"ESP32-C3"}}}}"#,
+                    cfg.device_name.as_str(), ep,
+                    cfg.net_id, cfg.node_id, ep,
+                    cfg.net_id, cfg.node_id, ep,
+                    cfg.net_id, cfg.node_id,
+                    cfg.net_id, cfg.node_id, cfg.device_name.as_str(),
                 );
                 mqtt_publish(&mut socket, &mut pkt, topic.as_str(), payload.as_bytes(), true).await?;
+            }
+            EndpointProfile::PowerMeter { .. } => {
+                publish_power_discovery(&mut socket, &mut pkt, &mut topic, &mut payload, cfg, ep).await?;
             }
         }
     }
 
     topic.clear();
-    let _ = write!(topic, "nowmesh/{}/+/set", cfg.node_id);
+    let _ = write!(topic, "nowmesh/{}/{}/+/set", cfg.net_id, cfg.node_id);
     mqtt_subscribe(&mut socket, &mut pkt, 1, topic.as_str()).await?;
 
     let mut read_buf = [0u8; 256];
@@ -139,14 +153,34 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
             Either::First(Either::Second(ev)) => match ev {
                 MqttEvent::State { ep, on } => {
                     topic.clear();
-                    let _ = write!(topic, "nowmesh/{}/ep{}/state", cfg.node_id, ep);
+                    let _ = write!(topic, "nowmesh/{}/{}/ep{}/state", cfg.net_id, cfg.node_id, ep);
                     mqtt_publish(&mut socket, &mut pkt, topic.as_str(), if on { b"ON" } else { b"OFF" }, true).await?;
                 }
                 MqttEvent::Button { ep, gesture } => {
                     topic.clear();
-                    let _ = write!(topic, "nowmesh/{}/ep{}/event", cfg.node_id, ep);
-                    let lbl = match gesture { Gesture::Single => b"single".as_slice(), Gesture::Double => b"double".as_slice(), Gesture::Long => b"long".as_slice() };
+                    let _ = write!(topic, "nowmesh/{}/{}/ep{}/event", cfg.net_id, cfg.node_id, ep);
+                    let lbl = match gesture {
+                        Gesture::Single => b"single".as_slice(),
+                        Gesture::Double => b"double".as_slice(),
+                        Gesture::Long => b"long".as_slice(),
+                    };
                     mqtt_publish(&mut socket, &mut pkt, topic.as_str(), lbl, false).await?;
+                }
+                MqttEvent::Power { ep, reading } => {
+                    topic.clear();
+                    payload.clear();
+                    let _ = write!(topic, "nowmesh/{}/{}/ep{}/power", cfg.net_id, cfg.node_id, ep);
+                    let _ = write!(
+                        payload,
+                        r#"{{"v":{}.{},"i":{}.{:03},"p":{}.{},"e":{}.{:03},"f":{}.{},"pf":0.{:02}}}"#,
+                        reading.deci_volts / 10, reading.deci_volts % 10,
+                        reading.milli_amps / 1000, reading.milli_amps % 1000,
+                        reading.deci_watts / 10, reading.deci_watts % 10,
+                        reading.watt_hours / 1000, reading.watt_hours % 1000,
+                        reading.deci_hz / 10, reading.deci_hz % 10,
+                        reading.pf_percent.min(99),
+                    );
+                    mqtt_publish(&mut socket, &mut pkt, topic.as_str(), payload.as_bytes(), true).await?;
                 }
             },
             Either::Second(_) => {
@@ -155,6 +189,46 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
             }
         }
     }
+}
+
+async fn publish_power_discovery(
+    socket: &mut TcpSocket<'_>,
+    pkt: &mut [u8; 640],
+    topic: &mut heapless::String<96>,
+    payload: &mut heapless::String<448>,
+    cfg: &NodeConfig,
+    ep: u8,
+) -> Result<(), ()> {
+    let metrics: [(&str, &str, &str, &str, &str, &str); 6] = [
+        ("v", "Voltage", "v", "voltage", "measurement", "V"),
+        ("i", "Current", "i", "current", "measurement", "A"),
+        ("p", "Power", "p", "power", "measurement", "W"),
+        ("e", "Energy", "e", "energy", "total_increasing", "kWh"),
+        ("f", "Frequency", "f", "frequency", "measurement", "Hz"),
+        ("pf", "Power Factor", "pf", "power_factor", "measurement", ""),
+    ];
+
+    for (suffix, label, key, dev_cla, stat_cla, unit) in metrics {
+        topic.clear();
+        payload.clear();
+        let _ = write!(
+            topic,
+            "homeassistant/sensor/nowmesh_{}_{}_ep{}_{}/config",
+            cfg.net_id, cfg.node_id, ep, suffix
+        );
+        let _ = write!(
+            payload,
+            r#"{{"name":"{} EP{} {}","uniq_id":"nowmesh_{}_{}_ep{}_{}","stat_t":"nowmesh/{}/{}/ep{}/power","avty_t":"nowmesh/{}/{}/status","val_tpl":"{{{{ value_json.{} }}}}","dev_cla":"{}","stat_cla":"{}","unit_of_meas":"{}","dev":{{"ids":["nowmesh_{}_{}"],"name":"{}","mf":"NowMesh","mdl":"ESP32-C3"}}}}"#,
+            cfg.device_name.as_str(), ep, label,
+            cfg.net_id, cfg.node_id, ep, suffix,
+            cfg.net_id, cfg.node_id, ep,
+            cfg.net_id, cfg.node_id,
+            key, dev_cla, stat_cla, unit,
+            cfg.net_id, cfg.node_id, cfg.device_name.as_str(),
+        );
+        mqtt_publish(socket, pkt, topic.as_str(), payload.as_bytes(), true).await?;
+    }
+    Ok(())
 }
 
 fn handle_broker_packet(buf: &[u8], cfg: &NodeConfig) {
@@ -178,8 +252,8 @@ fn handle_broker_packet(buf: &[u8], cfg: &NodeConfig) {
     if idx > end { return; }
     let msg = &buf[idx..end];
 
-    let mut prefix = heapless::String::<32>::new();
-    let _ = write!(prefix, "nowmesh/{}/ep", cfg.node_id);
+    let mut prefix = heapless::String::<40>::new();
+    let _ = write!(prefix, "nowmesh/{}/{}/ep", cfg.net_id, cfg.node_id);
     let Some(ep_str) = topic.strip_prefix(prefix.as_str()).and_then(|r| r.strip_suffix("/set")) else { return };
     let Ok(ep) = ep_str.parse::<u8>() else { return };
     if ep == 0 || (ep as usize) > MAX_ENDPOINTS { return; }
@@ -227,11 +301,11 @@ fn build_connect(pkt: &mut [u8; 640], cfg: &NodeConfig) -> Result<usize, ()> {
     pos += 1;
     body[pos..pos + 2].copy_from_slice(&30u16.to_be_bytes());
     pos += 2;
-    let mut cid = heapless::String::<24>::new();
-    let _ = write!(cid, "nowmesh-{}", cfg.node_id);
+    let mut cid = heapless::String::<32>::new();
+    let _ = write!(cid, "nowmesh-{}-{}", cfg.net_id, cfg.node_id);
     put_str(&mut body, &mut pos, cid.as_bytes())?;
-    let mut wt = heapless::String::<40>::new();
-    let _ = write!(wt, "nowmesh/{}/status", cfg.node_id);
+    let mut wt = heapless::String::<48>::new();
+    let _ = write!(wt, "nowmesh/{}/{}/status", cfg.net_id, cfg.node_id);
     put_str(&mut body, &mut pos, wt.as_bytes())?;
     put_str(&mut body, &mut pos, b"offline")?;
     if has_u { put_str(&mut body, &mut pos, cfg.mqtt_user.as_bytes())?; }

@@ -1,6 +1,6 @@
-# Name,   Type, SubType, Offset,   Size,     Flags
-otadata,  data, ota,     0x9000,   0x2000,
-phy_init, data, phy,     0xb000,   0x1000,
-config,   data, 0x40,    0xc000,   0x4000,
-ota_0,    app,  ota_0,   0x10000,  0x1F0000,
-ota_1,    app,  ota_1,   0x200000, 0x1F0000,
+# Name,   Type, SubType,   Offset,   Size,     Flags
+otadata,  data, ota,       0x9000,   0x2000,
+phy_init, data, phy,       0xb000,   0x1000,
+config,   data, undefined, 0xc000,   0x4000,
+ota_0,    app,  ota_0,     0x10000,  0x1F0000,
+ota_1,    app,  ota_1,     0x200000, 0x1F0000,

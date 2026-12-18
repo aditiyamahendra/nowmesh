@@ -1,6 +1,6 @@
 use crate::protocol::{MeshFrame, BROADCAST_NODE, DEFAULT_TTL};
 
-const DEDUP_SLOTS: usize = 32;
+const DEDUP_SLOTS: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RouteAction {
@@ -14,17 +14,19 @@ pub struct MeshRouter {
     my_id: u8,
     net_id: u16,
     epoch: u8,
+    can_relay: bool,
     seen: [u64; DEDUP_SLOTS],
     cursor: usize,
     tx_seq: u32,
 }
 
 impl MeshRouter {
-    pub const fn new(my_id: u8, net_id: u16, epoch: u8) -> Self {
+    pub const fn new(my_id: u8, net_id: u16, epoch: u8, can_relay: bool) -> Self {
         Self {
             my_id,
             net_id,
             epoch,
+            can_relay,
             seen: [0; DEDUP_SLOTS],
             cursor: 0,
             tx_seq: 1,
@@ -33,6 +35,11 @@ impl MeshRouter {
 
     pub fn node_id(&self) -> u8 {
         self.my_id
+    }
+
+    #[allow(dead_code)]
+    pub fn set_can_relay(&mut self, can_relay: bool) {
+        self.can_relay = can_relay;
     }
 
     /// Builds an outbound frame stamped with this node's origin, boot epoch,
@@ -76,7 +83,7 @@ impl MeshRouter {
         self.cursor = (self.cursor + 1) % DEDUP_SLOTS;
     }
 
-    /// Evaluates a verified incoming frame and determines local delivery and forwarding.
+    /// Evaluates a verified incoming RF frame and determines local delivery and 1x forwarding.
     pub fn process_incoming(&mut self, mut frame: MeshFrame) -> RouteAction {
         if frame.net_id != self.net_id || frame.origin_id == self.my_id {
             return RouteAction::Drop;
@@ -90,7 +97,37 @@ impl MeshRouter {
 
         let is_broadcast = frame.dst_node == BROADCAST_NODE;
         let is_for_me = is_broadcast || frame.dst_node == self.my_id;
-        let can_forward = frame.ttl > 1 && (is_broadcast || frame.dst_node != self.my_id);
+        let can_forward = self.can_relay && frame.ttl > 1 && (is_broadcast || frame.dst_node != self.my_id);
+
+        if can_forward {
+            frame.ttl -= 1;
+        }
+
+        match (is_for_me, can_forward) {
+            (true, true) => RouteAction::LocalAndForward(frame),
+            (true, false) => RouteAction::LocalOnly,
+            (false, true) => RouteAction::ForwardOnly(frame),
+            (false, false) => RouteAction::Drop,
+        }
+    }
+
+    /// Ingests a frame arriving from another `net_id` over `UdpBridge`, translating
+    /// its `net_id` into the local mesh and deduplicating to prevent cross-mesh loops.
+    pub fn ingest_bridged(&mut self, mut frame: MeshFrame) -> RouteAction {
+        if frame.net_id == self.net_id {
+            return RouteAction::Drop;
+        }
+
+        let key = frame.dedup_key();
+        if self.is_seen(key) {
+            return RouteAction::Drop;
+        }
+        self.record_seen(key);
+
+        frame.net_id = self.net_id;
+        let is_broadcast = frame.dst_node == BROADCAST_NODE;
+        let is_for_me = is_broadcast || frame.dst_node == self.my_id;
+        let can_forward = self.can_relay && frame.ttl > 1 && (is_broadcast || frame.dst_node != self.my_id);
 
         if can_forward {
             frame.ttl -= 1;

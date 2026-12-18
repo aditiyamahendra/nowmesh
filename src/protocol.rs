@@ -3,13 +3,15 @@
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use crate::pzem::PowerReading;
+
 type HmacSha256 = Hmac<Sha256>;
 
 pub const FRAME_MAGIC: [u8; 2] = [0x4E, 0x4D]; // "NM"
 pub const HEADER_LEN: usize = 14;
 pub const MIC_LEN: usize = 4;
-pub const MAX_PAYLOAD_LEN: usize = 8;
-pub const MAX_FRAME_LEN: usize = HEADER_LEN + MAX_PAYLOAD_LEN + MIC_LEN; // 26 bytes max
+pub const MAX_PAYLOAD_LEN: usize = 24;
+pub const MAX_FRAME_LEN: usize = HEADER_LEN + MAX_PAYLOAD_LEN + MIC_LEN; // 42 bytes max
 
 pub const BROADCAST_NODE: u8 = 0xFF;
 pub const DEFAULT_TTL: u8 = 4;
@@ -51,8 +53,10 @@ pub enum Payload {
     StateReport { on: bool, level: u8 },
     /// Request current state from target endpoint after a reboot.
     StateQuery,
-    /// Future sensor telemetry (sensor_type, scaled i32 value).
+    /// Generic scalar telemetry (sensor_type, scaled i32 value).
     Telemetry { sensor_type: u8, value: i32 },
+    /// Packed 6-metric electrical reading from a PZEM-004T v4.0 endpoint.
+    PowerReport(PowerReading),
 }
 
 impl Payload {
@@ -106,6 +110,11 @@ impl Payload {
                 out[2..6].copy_from_slice(&b);
                 6
             }
+            Self::PowerReport(reading) => {
+                out[0] = 0x31;
+                out[1..18].copy_from_slice(&reading.to_bytes());
+                18
+            }
         }
     }
 
@@ -136,6 +145,7 @@ impl Payload {
                 ]);
                 Some(Self::Telemetry { sensor_type, value })
             }
+            0x31 => Some(Self::PowerReport(PowerReading::from_bytes(buf.get(1..18)?)?)),
             _ => None,
         }
     }
@@ -161,6 +171,14 @@ impl MeshFrame {
         ((self.origin_id as u64) << 32)
             | ((self.epoch as u64) << 24)
             | ((self.seq_num & 0x00FF_FFFF) as u64)
+    }
+
+    /// Computes a 4-byte truncated HMAC-SHA256 tag over arbitrary bytes (used by UDP bridge beacons).
+    pub fn sign_bytes(data: &[u8], net_key: &[u8; 16]) -> [u8; MIC_LEN] {
+        let mut mac = HmacSha256::new_from_slice(net_key).expect("HMAC accepts 16-byte key");
+        mac.update(data);
+        let digest = mac.finalize().into_bytes();
+        [digest[0], digest[1], digest[2], digest[3]]
     }
 
     /// Computes a 4-byte truncated HMAC-SHA256 over immutable fields (excluding mutable `ttl`).

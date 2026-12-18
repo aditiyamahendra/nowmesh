@@ -45,3 +45,6 @@ incremental = false
 lto = "fat"
 opt-level = "s"
 overflow-checks = false
+
+[build-dependencies]
+flate2 = "1.1.11"

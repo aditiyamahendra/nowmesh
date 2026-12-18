@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NowMesh Setup</title>
+<style>
+:root{--bg:#f1f4f6;--card:#fff;--glass:rgba(255,255,255,.82);--text:#13222a;--sub:#66777f;--accent:#0b9aa8;--accent2:#14c3b3;--on-accent:#fff;--accent-soft:rgba(11,154,168,.12);--ok:#2fb55e;--ok-soft:rgba(47,181,94,.14);--warn:#e68600;--warn-soft:rgba(230,134,0,.14);--err:#e5372d;--err-soft:rgba(229,55,45,.1);--border:rgba(30,60,72,.13);--input:#eef2f4;--pill-bg:rgba(100,120,130,.14);--sw:#6f5cf0;--rl:#f08a1c;--pm:#2fb55e;--float:0 8px 28px rgba(0,0,0,.14),0 1px 4px rgba(0,0,0,.08);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--bg:#050a0d;--card:#10191e;--glass:rgba(16,25,30,.82);--text:#eaf3f6;--sub:#8ea0a8;--accent:#27c8d4;--accent2:#3de0c4;--on-accent:#02262b;--accent-soft:rgba(39,200,212,.16);--ok:#34d27a;--ok-soft:rgba(52,210,122,.16);--warn:#ffa21f;--warn-soft:rgba(255,162,31,.16);--err:#ff5a50;--err-soft:rgba(255,90,80,.16);--border:rgba(120,150,160,.2);--input:#192329;--pill-bg:rgba(130,150,160,.2);--sw:#9486ff;--rl:#ffa047;--pm:#3ddc84;--float:0 10px 30px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.07)}}
+*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);line-height:1.4;padding-bottom:calc(150px + env(safe-area-inset-bottom))}
+button{font:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mono{font-family:var(--mono)!important;letter-spacing:-.01em}
+.topbar{position:sticky;top:0;z-index:20;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid var(--border)}
+.topbar-inner,.wrap{max-width:520px;margin:0 auto;padding-left:16px;padding-right:16px}
+.topbar-inner{padding-top:calc(12px + env(safe-area-inset-top));padding-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,var(--accent2),var(--accent));color:var(--on-accent);display:grid;place-items:center;flex-shrink:0}
+h1{font-size:18px;font-weight:700;letter-spacing:-.01em;margin:0}
+.subtitle{margin:1px 0 0;font-size:12px;color:var(--sub);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft);flex-shrink:0}
+.idle-txt.warn{color:var(--warn)}.idle-txt.err{color:var(--err)}
+.pill{font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap;flex-shrink:0}
+.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.warn{background:var(--warn-soft);color:var(--warn)}.pill.err{background:var(--err-soft);color:var(--err)}
+.panel{display:none;padding-top:4px}
+.panel.active{display:block;animation:fade .2s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.sec-head{display:flex;align-items:center;justify-content:space-between;margin:18px 12px 6px}
+.sec-title{font-size:13px;font-weight:600;color:var(--sub)}
+.card{background:var(--card);border-radius:16px;padding:2px 16px;border:1px solid var(--border)}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;min-height:56px;padding:10px 0;border-bottom:1px solid var(--border)}
+.row:last-child{border-bottom:none}
+.row.col{flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:8px}
+.row-between{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.lbl{font-size:15px;font-weight:500}
+.hint{display:block;font-size:12px;color:var(--sub);margin-top:2px}
+input[type=text],input[type=password],input[type=number],select{background:transparent;color:var(--text);border:1px solid transparent;border-radius:10px;min-height:44px;padding:8px 10px;font-size:16px;width:140px;text-align:right;outline:none;transition:border-color .15s,background .15s}
+input[type=number]{appearance:textfield;-moz-appearance:textfield;font-family:var(--mono)}
+input::-webkit-inner-spin-button,input::-webkit-outer-spin-button{-webkit-appearance:none}
+input:focus,select:focus{border-color:var(--accent);background:var(--input)}
+input.wide{width:100%;text-align:left;background:var(--input);border-color:var(--border)}
+input.invalid,select.invalid{border-color:var(--err)!important;background:var(--err-soft)!important}
+.field-err{flex-basis:100%;width:100%;font-size:12.5px;font-weight:500;color:var(--err);padding:2px 2px 0}
+.input-wrap{position:relative;display:flex;align-items:center}.input-wrap input{padding-right:48px}
+.icon-btn{position:absolute;right:4px;width:38px;height:38px;border:none;border-radius:8px;background:transparent;color:var(--sub);display:grid;place-items:center;cursor:pointer}
+.chip-actions{display:flex;gap:6px;flex-shrink:0}
+.mini-btn{appearance:none;border:1px solid var(--border);background:var(--input);color:var(--accent);border-radius:9px;min-height:38px;padding:0 12px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;transition:transform .1s,opacity .15s}
+.mini-btn:active{transform:scale(.97)}.mini-btn:disabled{opacity:.55}.mini-btn.danger{color:var(--err)}
+@keyframes spin{to{transform:rotate(360deg)}}.spinning{animation:spin .8s linear infinite}
+.switch{position:relative;width:51px;height:31px;flex-shrink:0}.switch input{opacity:0;width:0;height:0;position:absolute}
+.slider{position:absolute;inset:0;background:rgba(120,130,135,.34);border-radius:31px;transition:.2s;cursor:pointer}
+.slider:before{content:"";position:absolute;height:27px;width:27px;left:2px;bottom:2px;background:#fff;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:.2s}
+.switch input:checked+.slider{background:var(--accent)}.switch input:checked+.slider:before{transform:translateX(20px)}
+.switch input:focus-visible+.slider{outline:2px solid var(--accent);outline-offset:2px}
+.scan-box{display:none;border:1px solid var(--border);border-radius:11px;background:var(--input);overflow:hidden}.scan-box.show{display:block}
+.scan-msg{padding:11px 12px;font-size:13px;color:var(--sub)}
+.scan-item{width:100%;min-height:46px;padding:9px 12px;border:none;border-bottom:1px solid var(--border);background:transparent;color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;text-align:left;cursor:pointer}
+.scan-item:last-child{border-bottom:none}.scan-item:active{background:var(--accent-soft)}
+.scan-ssid{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scan-meta{display:flex;align-items:center;gap:8px;color:var(--sub);font-size:12px;flex-shrink:0}
+.ep-stack{display:flex;flex-direction:column;gap:8px}
+.ep-card{background:var(--card);border:1px solid var(--border);border-radius:16px;overflow:hidden;transition:border-color .15s,opacity .15s}
+.ep-card[hidden]{display:none}
+.ep-card.conflict{border-color:var(--err)}
+.ep-card:not(.active):not(.open){opacity:.7}
+.ep-head{width:100%;min-height:62px;padding:10px 14px;border:none;background:transparent;color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;text-align:left;transition:background .12s}
+.ep-head:active{background:var(--accent-soft)}
+.ep-left{display:flex;align-items:center;gap:12px;min-width:0}
+.tile{width:38px;height:38px;border-radius:11px;display:grid;place-items:center;flex-shrink:0;background:var(--pill-bg);color:var(--sub);transition:background .2s,color .2s}
+.t-sw{--tone:var(--sw)}.t-rl{--tone:var(--rl)}.t-pm{--tone:var(--pm)}
+.tile[class*=" t-"]{background:color-mix(in srgb,var(--tone) 16%,transparent);color:var(--tone)}
+.ep-name{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep-sub{font-size:12px;color:var(--sub);font-family:var(--mono)}
+.ep-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.chev{width:16px;height:16px;color:var(--sub);transition:transform .2s}
+.ep-card.open .chev{transform:rotate(180deg)}
+.ep-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s ease}
+.ep-card.open .ep-body{grid-template-rows:1fr}
+.ep-inner{overflow:hidden;min-height:0;padding:0 14px;visibility:hidden;transition:visibility .22s}
+.ep-card.open .ep-inner{visibility:visible;border-top:1px solid var(--border)}
+.ep-pad{padding:4px 0 14px}
+.note-box{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--input);font-size:13px;color:var(--sub)}
+.note-box strong{color:var(--text)}
+.add-btn{width:100%;margin-top:8px;min-height:50px;border:1.5px dashed var(--border);border-radius:16px;background:transparent;color:var(--accent);font-size:15px;font-weight:600;cursor:pointer;transition:background .12s}
+.add-btn:active{background:var(--accent-soft)}.add-btn[hidden]{display:none}
+.banner{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:500;margin-top:12px;background:var(--accent-soft);color:var(--accent)}
+details.pin-guide{margin-top:12px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:2px 16px}
+details.pin-guide summary{min-height:46px;display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;cursor:pointer;list-style:none}
+details.pin-guide summary::-webkit-details-marker{display:none}
+details[open] .chev{transform:rotate(180deg)}
+.pin-grid{padding:8px 0 12px;font-size:13px;color:var(--sub);display:grid;gap:6px;border-top:1px solid var(--border)}
+.pin-grid strong{color:var(--text)}
+.exit-card{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding:12px 14px;background:var(--card);border:1px solid var(--border);border-radius:16px}
+.exit-card .mini-btn{min-height:44px;padding:0 14px;font-size:14px;color:var(--text);white-space:nowrap;flex-shrink:0}
+.savebar{position:fixed;left:0;right:0;bottom:calc(84px + env(safe-area-inset-bottom));z-index:29;display:flex;justify-content:center;padding:0 16px;pointer-events:none;opacity:0;transform:translateY(12px);transition:opacity .2s,transform .2s}
+.savebar.show{opacity:1;transform:none}
+.savebar-in{pointer-events:none;width:100%;max-width:488px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 8px 8px 16px;border-radius:18px;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid var(--border);box-shadow:var(--float)}
+.savebar.show .savebar-in{pointer-events:auto}
+.bar-msg{font-size:14px;font-weight:600;min-width:0}.bar-msg.ok{color:var(--ok)}.bar-msg.err{color:var(--err)}
+.bar-msg small{display:block;font-weight:500;font-size:12px;color:var(--sub)}
+.bar-actions{display:flex;gap:6px;flex-shrink:0}
+.save-btn{min-height:44px;padding:0 16px;border:none;border-radius:12px;background:linear-gradient(135deg,var(--accent2),var(--accent));color:var(--on-accent);font-size:15px;font-weight:700;cursor:pointer;transition:transform .1s,opacity .15s}
+.save-btn:active:not(:disabled){transform:scale(.97)}.save-btn:disabled{opacity:.55}
+.pill-dock{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));z-index:30;display:flex;justify-content:center;padding:0 16px;pointer-events:none}
+.pill-nav{pointer-events:auto;display:flex;align-items:center;gap:4px;padding:5px;border-radius:999px;background:var(--glass);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid var(--border);box-shadow:var(--float);max-width:100%}
+.pill-tab{position:relative;appearance:none;border:none;background:transparent;color:var(--sub);min-height:46px;min-width:46px;padding:0 13px;border-radius:999px;font-size:14px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;white-space:nowrap;transition:background .2s,color .2s}
+.pill-tab .t,.pill-tab .tab-count{display:none}
+.pill-tab[aria-selected=true]{background:linear-gradient(135deg,var(--accent2),var(--accent));color:var(--on-accent);padding:0 16px}
+.pill-tab[aria-selected=true] .t{display:inline}.pill-tab[aria-selected=true] .tab-count{display:inline;font-size:11px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,.28);font-family:var(--mono)}
+.tab-dot{position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--err);display:none;border:1.5px solid var(--card)}
+.pill-tab.has-err .tab-dot{display:block}
+.overlay{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.42);display:flex;align-items:flex-end;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s}
+.overlay.show{opacity:1;pointer-events:auto}
+.sheet{width:100%;max-width:520px;background:var(--card);border-radius:22px 22px 0 0;padding:20px 20px calc(20px + env(safe-area-inset-bottom));transform:translateY(30px);transition:transform .22s ease;max-height:85vh;overflow:auto}
+.overlay.show .sheet{transform:none}
+.sheet h2{margin:0 0 6px;font-size:18px}.sheet p{margin:0 0 12px;font-size:14px;color:var(--sub)}
+.sheet ul{margin:0 0 16px;padding:0;list-style:none;border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.sheet li{padding:9px 12px;font-size:14px;border-bottom:1px solid var(--border)}.sheet li:last-child{border-bottom:none}
+.sheet-actions{display:flex;gap:8px}.sheet-actions>*{flex:1;min-height:48px;font-size:16px;border-radius:13px}
+.sheet-actions .mini-btn{color:var(--text)}
+@media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <div class="brand">
+    <div class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.4 7.1 6.6 15.9M13.6 7.1l3.8 8.8M7.5 18h9"/></svg></div>
+    <div><h1>NowMesh Node</h1><p class="subtitle" id="macLabel"><span class="dot" id="apDot"></span>Setup AP · <span class="mono idle-txt" id="idleTimer">5:00</span></p></div>
+  </div>
+  <span class="pill mono" id="nodeBadge">Node 1 · Net 1</span>
+</div></header>
+
+<main class="wrap">
+  <section id="panel-mesh" class="panel active" role="tabpanel" aria-labelledby="tab-mesh">
+    <div class="sec-head"><span class="sec-title">Mesh identity</span></div>
+    <div class="card">
+      <div class="row"><div><label class="lbl" for="net_id">Network ID</label><span class="hint">1–65534 · Separates meshes</span></div><input type="number" id="net_id" min="1" max="65534" value="1"></div>
+      <div class="row"><div><label class="lbl" for="node_id">Node ID</label><span class="hint">1–254 · Unique in this mesh</span></div><input type="number" id="node_id" min="1" max="254" value="1"></div>
+      <div class="row col">
+        <div class="row-between">
+          <div><label class="lbl" for="net_key">Network key</label><span class="hint mono" id="keyHint">32-char hex PSK</span></div>
+          <div class="chip-actions"><button type="button" class="mini-btn" onclick="genKey()">Generate</button><button type="button" class="mini-btn" id="copyBtn" onclick="copyKey()">Copy</button></div>
+        </div>
+        <input type="text" id="net_key" class="wide mono" maxlength="32" spellcheck="false" autocomplete="off" placeholder="0123456789abcdef0123456789abcdef">
+      </div>
+    </div>
+    <div class="sec-head"><span class="sec-title">Routing and telemetry</span></div>
+    <div class="card">
+      <div class="row"><div><label class="lbl" for="can_relay">Backbone repeater</label><span class="hint">Forward multi-hop messages</span></div><label class="switch"><input type="checkbox" id="can_relay" checked><span class="slider"></span></label></div>
+      <div class="row"><div><label class="lbl" for="heartbeat_sec">Sensor heartbeat (sec)</label><span class="hint">0 = send on change only · Default 30</span></div><input type="number" id="heartbeat_sec" min="0" max="65535" value="30"></div>
+    </div>
+  </section>
+
+  <section id="panel-ep" class="panel" role="tabpanel" aria-labelledby="tab-ep">
+    <div class="sec-head"><span class="sec-title">Endpoints</span><span class="hint" style="margin:0" id="epSummary"></span></div>
+    <div class="ep-stack" id="epList"></div>
+    <button type="button" class="add-btn" id="addEp" onclick="addEp()">+ Add endpoint</button>
+    <details class="pin-guide"><summary><span>ESP32-C3 SuperMini GPIO reference</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="pin-grid"><div><strong>Safe GPIOs:</strong> 0, 1, 3, 4, 5, 6, 7, 10, 20, 21</div><div><strong>Avoid:</strong> GPIO 2 and 8 (strapping, onboard LED), GPIO 9 (BOOT button), GPIO 11–17 (SPI flash), GPIO 18–19 (USB D−/D+).</div></div>
+    </details>
+  </section>
+
+  <section id="panel-net" class="panel" role="tabpanel" aria-labelledby="tab-net">
+    <div id="modeBanner" class="banner"></div>
+    <div class="sec-head"><span class="sec-title">Wi-Fi uplink</span></div>
+    <div class="card">
+      <div class="row col">
+        <div class="row-between">
+          <div><label class="lbl" for="wifi_ssid">Wi-Fi SSID</label><span class="hint">2.4 GHz · Blank = ESP-NOW only</span></div>
+          <button type="button" class="mini-btn" id="scanBtn" onclick="scanWifi()"><svg id="scanIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span id="scanLbl">Scan</span></button>
+        </div>
+        <input type="text" id="wifi_ssid" class="wide" maxlength="32" autocomplete="off" placeholder="HomeWiFi">
+        <div class="scan-box" id="scanBox" aria-live="polite"></div>
+      </div>
+      <div class="row col">
+        <div><label class="lbl" for="wifi_pass">Wi-Fi password</label><span class="hint">Blank keeps the saved password</span></div>
+        <div class="input-wrap"><input type="password" id="wifi_pass" class="wide" maxlength="64" autocomplete="new-password" placeholder="••••••••"><button type="button" class="icon-btn" aria-label="Show or hide Wi-Fi password" onclick="togglePass('wifi_pass')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+      </div>
+      <div class="row"><div><label class="lbl" for="udp_bridge">LAN UDP bridge</label><span class="hint">Link separate meshes over Wi-Fi</span></div><label class="switch"><input type="checkbox" id="udp_bridge"><span class="slider"></span></label></div>
+    </div>
+    <div class="sec-head"><span class="sec-title">Home Assistant MQTT</span></div>
+    <div class="card">
+      <div class="row col"><label class="lbl" for="mqtt_host">Broker host or IP</label><input type="text" id="mqtt_host" class="wide mono" maxlength="64" placeholder="192.168.1.50"></div>
+      <div class="row"><div><label class="lbl" for="mqtt_port">Port</label><span class="hint">Default 1883</span></div><input type="number" id="mqtt_port" min="1" max="65535" value="1883"></div>
+      <div class="row col"><label class="lbl" for="mqtt_user">Username</label><input type="text" id="mqtt_user" class="wide" maxlength="32" autocomplete="off" placeholder="Optional"></div>
+      <div class="row col"><div><label class="lbl" for="mqtt_pass">Password</label><span class="hint">Blank keeps the saved password</span></div>
+        <div class="input-wrap"><input type="password" id="mqtt_pass" class="wide" maxlength="32" autocomplete="new-password" placeholder="Optional"><button type="button" class="icon-btn" aria-label="Show or hide MQTT password" onclick="togglePass('mqtt_pass')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="exit-card">
+    <div><div class="lbl">Done without changes?</div><span class="hint">Auto-reboots in <span class="mono idle-txt" id="idleLbl">5:00</span> · resets on activity</span></div>
+    <button type="button" class="mini-btn" id="exitBtn" onclick="exitPortal()">Exit &amp; reboot</button>
+  </div>
+</main>
+
+<div class="savebar" id="savebar"><div class="savebar-in">
+  <div class="bar-msg" id="barMsg" role="status" aria-live="polite"></div>
+  <div class="bar-actions"><button type="button" class="mini-btn" id="discardBtn" onclick="discard()">Discard</button><button type="button" class="save-btn" id="saveBtn" onclick="save()">Save &amp; reboot</button></div>
+</div></div>
+
+<div class="pill-dock"><nav class="pill-nav" role="tablist" aria-label="Configuration sections">
+  <button type="button" class="pill-tab" role="tab" id="tab-mesh" aria-label="Mesh" aria-selected="true" aria-controls="panel-mesh" onclick="setTab('mesh')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.4 7.1 6.6 15.9M13.6 7.1l3.8 8.8M7.5 18h9"/></svg><span class="t">Mesh</span><span class="tab-dot"></span></button>
+  <button type="button" class="pill-tab" role="tab" id="tab-ep" aria-label="Endpoints" aria-selected="false" aria-controls="panel-ep" onclick="setTab('ep')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg><span class="t">Endpoints</span><span class="tab-count" id="epCount">0/8</span><span class="tab-dot"></span></button>
+  <button type="button" class="pill-tab" role="tab" id="tab-net" aria-label="Network" aria-selected="false" aria-controls="panel-net" onclick="setTab('net')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg><span class="t">Network</span><span class="tab-dot"></span></button>
+</nav></div>
+
+<div class="overlay" id="overlay" onclick="if(event.target===this)closeSheet()"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <h2 id="sheetTitle"></h2><p id="sheetText"></p><ul id="sheetList"></ul>
+  <div class="sheet-actions"><button type="button" class="mini-btn" onclick="closeSheet()">Cancel</button><button type="button" class="save-btn" id="sheetOk"></button></div>
+</div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const IDLE_SEC=300;
+const SAFE_PINS=[[255,'Unassigned'],[0,'GPIO 0'],[1,'GPIO 1'],[3,'GPIO 3'],[4,'GPIO 4'],[5,'GPIO 5'],[6,'GPIO 6'],[7,'GPIO 7'],[10,'GPIO 10'],[20,'GPIO 20 (UART0 RX)'],[21,'GPIO 21 (UART0 TX)']];
+const IC={
+  0:'<path d="M12 5v14M5 12h14"/>',
+  1:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/>',
+  2:'<path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>',
+  3:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+  4:'<rect x="6" y="3" width="12" height="18" rx="3"/><path d="M9 9h6M9 15h6"/>'};
+const TONE={0:'',1:' t-sw',2:' t-rl',3:' t-pm',4:' t-sw'};
+const PROFILE={
+  0:{short:'Not set up',note:'Choose a profile to claim a GPIO pin.'},
+  1:{short:'Momentary',note:'<strong>Momentary input:</strong> wire a push-button between the GPIO and GND (internal pull-up). Sends single, double and long-press gestures. Optional indicator LED runs in Night Locator mode (lit when the target load is off).'},
+  2:{short:'Relay',note:'<strong>Binary output:</strong> drives a relay module or optocoupler and publishes its state to the mesh and Home Assistant.'},
+  3:{short:'Power meter',note:'<strong>PZEM-004T v4.0:</strong> select separate safe GPIOs for <strong>UART1 TX</strong> (to PZEM RX) and <strong>UART1 RX</strong> (from PZEM TX) at 9600 bps (Modbus 0x01).'},
+  4:{short:'Rocker',note:'<strong>Latching rocker input:</strong> wire a standard wall rocker switch between the GPIO and GND (internal pull-up). Every physical flip toggles the target endpoint.'}};
+const SIMPLE=['net_id','node_id','net_key','heartbeat_sec','wifi_ssid','wifi_pass','mqtt_host','mqtt_port','mqtt_user','mqtt_pass'];
+const CHECKS=['can_relay','udp_bridge'];
+const LABEL={net_id:'Network ID',node_id:'Node ID',net_key:'Network key',heartbeat_sec:'Heartbeat',wifi_ssid:'Wi-Fi SSID',wifi_pass:'Wi-Fi password',mqtt_host:'MQTT host',mqtt_port:'MQTT port',mqtt_user:'MQTT username',mqtt_pass:'MQTT password',can_relay:'Backbone repeater',udp_bridge:'LAN UDP bridge'};
+let openEp=1,snap=null,saving=false,exited=false,shown={},idleDeadline=Date.now()+IDLE_SEC*1000,lastPing=Date.now(),idleIv=null;
+const pinOpts=SAFE_PINS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
+const tepOpts='<option value="0">None (HA event only)</option>'+[1,2,3,4,5,6,7,8].map(n=>`<option value="${n}">EP${n}</option>`).join('');
+const chev='<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+
+function buildEndpoints(){
+  let h='';
+  for(let i=1;i<=8;i++)h+=`
+  <div class="ep-card${i===openEp?' open':''}" id="ep_card_${i}" hidden>
+    <button type="button" class="ep-head" aria-expanded="${i===openEp}" onclick="toggleEp(${i})">
+      <div class="ep-left"><span class="tile" id="ep_tile_${i}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" id="ep_ic_${i}">${IC[0]}</svg></span>
+        <div style="min-width:0"><div class="ep-name" id="ep_title_${i}">Not set up</div><div class="ep-sub" id="ep_sub_${i}">EP${i}</div></div></div>
+      <div class="ep-right"><span class="pill" id="ep_badge_${i}" hidden></span>${chev}</div>
+    </button>
+    <div class="ep-body"><div class="ep-inner"><div class="ep-pad">
+      <input type="hidden" id="ep${i}_type" value="0">
+      <div class="row"><label class="lbl" for="ep${i}_prof">Profile</label>
+        <select id="ep${i}_prof" style="width:190px;text-align:left" onchange="onProfChange(${i})"><option value="0">Not set up</option><option value="sw">Switch</option><option value="2">Relay (output)</option><option value="3">Power meter (PZEM)</option></select></div>
+      <div class="row" id="ep_swtype_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_swtype">Switch type</label><span class="hint">Momentary push or latching rocker</span></div>
+        <select id="ep${i}_swtype" style="width:190px;text-align:left" onchange="onSwTypeChange(${i})"><option value="1">Momentary (push)</option><option value="4">Rocker (latching)</option></select></div>
+      <div class="row" id="ep_pin_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_pin" id="ep_pin_lbl_${i}">GPIO pin</label><span class="hint" id="ep_pin_hint_${i}"></span></div>
+        <select id="ep${i}_pin" style="width:190px;text-align:left">${pinOpts}</select></div>
+      <div class="row" id="ep_rx_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_rx">UART1 RX pin</label><span class="hint">Wire to PZEM-004T TX</span></div>
+        <select id="ep${i}_rx" style="width:190px;text-align:left">${pinOpts}</select></div>
+      <div class="row" id="ep_inv_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_inv">Trigger polarity</label><span class="hint">Optocoupler boards = Active-Low</span></div>
+        <select id="ep${i}_inv" style="width:190px;text-align:left"><option value="1">Active-Low (GND)</option><option value="0">Active-High (3.3V)</option></select></div>
+      <div class="row" id="ep_tnode_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_tnode">Target Node ID</label><span class="hint">0 or this Node ID = local relay</span></div>
+        <input type="number" id="ep${i}_tnode" min="0" max="254" value="1"></div>
+      <div class="row" id="ep_tep_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_tep">Target Endpoint</label><span class="hint">Relay endpoint to toggle on press</span></div>
+        <select id="ep${i}_tep" style="width:190px;text-align:left">${tepOpts}</select></div>
+      <div class="row" id="ep_ind_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_ind">Indicator LED</label><span class="hint">Night locator · lit when load is off</span></div>
+        <label class="switch"><input type="checkbox" id="ep${i}_ind" onchange="onIndChange(${i})"><span class="slider"></span></label></div>
+      <div class="row" id="ep_led_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_led">LED GPIO pin</label><span class="hint">3.3 V with resistor · safe pins</span></div>
+        <select id="ep${i}_led" style="width:190px;text-align:left">${pinOpts}</select></div>
+      <div class="note-box" id="ep_note_${i}"></div>
+      <button type="button" class="mini-btn danger" style="margin-top:12px" onclick="removeEp(${i})">Remove endpoint</button>
+    </div></div></div>
+  </div>`;
+  $('epList').innerHTML=h;
+}
+
+const fmtIdle=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+function setDot(c,s){const d=$('apDot');d.style.background=c;d.style.boxShadow=s?`0 0 0 3px ${s}`:'none'}
+function renderIdle(left){
+  const cls='mono idle-txt'+(left<=15?' err':left<=60?' warn':''),txt=fmtIdle(left);
+  const t=$('idleTimer'),l=$('idleLbl');t.className=cls;t.textContent=txt;l.className=cls;l.textContent=txt;
+}
+function tickIdle(){
+  if(exited)return;
+  const left=Math.max(0,Math.ceil((idleDeadline-Date.now())/1000));
+  renderIdle(left);
+  if(left<=0){
+    exited=true;saving=true;clearInterval(idleIv);idleIv=null;
+    $('saveBtn').disabled=true;$('discardBtn').disabled=true;$('exitBtn').disabled=true;
+    $('idleTimer').textContent='expired';$('idleLbl').textContent='0:00';
+    setDot('var(--err)','var(--err-soft)');
+    const m=$('barMsg');m.className='bar-msg err';m.textContent='Timed out. Node is rebooting.';$('savebar').classList.add('show');
+  }
+}
+function resetIdle(sendPing){
+  if(saving||exited)return;
+  const now=Date.now();idleDeadline=now+IDLE_SEC*1000;renderIdle(IDLE_SEC);
+  if(sendPing&&now-lastPing>=30000){lastPing=now;fetch('/api/ping',{method:'POST'}).catch(()=>{})}
+  else if(!sendPing)lastPing=now;
+}
+function startIdleTimer(){if(idleIv)clearInterval(idleIv);idleIv=setInterval(tickIdle,1000);tickIdle()}
+
+function setTab(n){['mesh','ep','net'].forEach(t=>{const a=t===n;$('tab-'+t).setAttribute('aria-selected',a);$('panel-'+t).classList.toggle('active',a)})}
+function toggleEp(i){openEp=openEp===i?0:i;for(let k=1;k<=8;k++){const o=k===openEp;$('ep_card_'+k).classList.toggle('open',o);$('ep_card_'+k).querySelector('.ep-head').setAttribute('aria-expanded',o)}}
+function addEp(){for(let i=1;i<=8;i++)if(!isVisible(i)){shown[i]=true;refreshAll();if(openEp!==i)toggleEp(i);$('ep_card_'+i).scrollIntoView({block:'center',behavior:'smooth'});return}}
+function removeEp(i){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value=$('node_id').value.trim()||'1';$(`ep${i}_tep`).value='0';shown[i]=false;clearFieldErr($(`ep${i}_led`));if(openEp===i)toggleEp(i);refreshAll()}
+function isVisible(i){return $(`ep${i}_type`).value!=='0'||!!shown[i]}
+function onProfChange(i){
+  const pf=$(`ep${i}_prof`).value;
+  if(pf==='0'){$(`ep${i}_type`).value='0';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255'}
+  else if(pf==='sw'){const cur=$(`ep${i}_type`).value;if(cur!=='1'&&cur!=='4')$(`ep${i}_type`).value='1';$(`ep${i}_swtype`).value=$(`ep${i}_type`).value;$(`ep${i}_rx`).value='255';if($(`ep${i}_tnode`).value.trim()==='')$(`ep${i}_tnode`).value=$('node_id').value.trim()||'1'}
+  else{$(`ep${i}_type`).value=pf;if(pf!=='3')$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false}
+  clearFieldErr($(`ep${i}_led`));refreshAll();
+}
+function onSwTypeChange(i){
+  const v=$(`ep${i}_swtype`).value;
+  $(`ep${i}_type`).value=v;
+  if($(`ep${i}_tnode`).value.trim()==='')$(`ep${i}_tnode`).value=$('node_id').value.trim()||'1';
+  if(v!=='1')clearFieldErr($(`ep${i}_led`));
+  refreshAll();
+}
+function onIndChange(i){if(!$(`ep${i}_ind`).checked)clearFieldErr($(`ep${i}_led`));refreshAll()}
+function togglePass(id){const e=$(id);e.type=e.type==='password'?'text':'password'}
+function doGen(){const b=new Uint8Array(16);crypto.getRandomValues(b);$('net_key').value=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');refreshAll()}
+function genKey(){if(!$('net_key').value.trim())return doGen();
+  openSheet('Replace network key?','Other nodes still using the old key will stop talking to this one until you update them too.',[],'Replace key',()=>{closeSheet();doGen()})}
+function copyKey(){const v=$('net_key').value.trim();if(!v)return;navigator.clipboard?.writeText(v).then(()=>{const b=$('copyBtn');b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400)}).catch(()=>{})}
+
+function openSheet(title,text,items,okText,onOk){
+  $('sheetTitle').textContent=title;$('sheetText').textContent=text;
+  const ul=$('sheetList');ul.innerHTML='';ul.style.display=items.length?'':'none';
+  items.forEach(t=>{const li=document.createElement('li');li.textContent=t;ul.appendChild(li)});
+  const ok=$('sheetOk');ok.textContent=okText;ok.onclick=onOk;
+  $('overlay').classList.add('show');ok.focus();
+}
+function closeSheet(){$('overlay').classList.remove('show')}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
+
+function bars(r){const n=r>=-55?4:r>=-67?3:r>=-78?2:1;return `<svg width="17" height="15" viewBox="0 0 17 15" aria-hidden="true">${[4,7,10,13].map((h,k)=>`<rect x="${k*4+1}" y="${15-h}" width="2.6" height="${h}" rx="1" fill="${k<n?'currentColor':'rgba(128,128,128,.3)'}"/>`).join('')}</svg>`}
+function scanWifi(){
+  const btn=$('scanBtn'),lbl=$('scanLbl'),icon=$('scanIcon'),box=$('scanBox');
+  resetIdle(false);
+  btn.disabled=true;lbl.textContent='Scanning…';icon.classList.add('spinning');
+  box.innerHTML='<div class="scan-msg">Scanning nearby 2.4 GHz networks…</div>';box.classList.add('show');
+  fetch('/api/scan').then(r=>{if(!r.ok||r.redirected||(r.headers.get('content-type')||'').includes('text/html'))throw 0;return r.text()}).then(txt=>{
+    const seen=new Map();
+    txt.split('\n').forEach(l=>{const p=l.trim().split('|'),s=(p[0]||'').trim();if(!s)return;const r=parseInt(p[1],10),a=p[2]==='1',v=seen.get(s);if(!v||(!isNaN(r)&&r>v.rssi))seen.set(s,{ssid:s,rssi:isNaN(r)?-90:r,auth:a})});
+    const nets=[...seen.values()].sort((a,b)=>b.rssi-a.rssi);
+    if(!nets.length){box.innerHTML='<div class="scan-msg">No 2.4 GHz networks found. Tap Scan to retry or type the SSID.</div>';return}
+    box.innerHTML='';
+    nets.forEach(n=>{const b=document.createElement('button');b.type='button';b.className='scan-item';
+      const lock=n.auth?'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="Secured"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>':'';
+      b.innerHTML=`<span class="scan-ssid"></span><span class="scan-meta">${lock}<span class="mono">${n.rssi} dBm</span>${bars(n.rssi)}</span>`;
+      b.querySelector('.scan-ssid').textContent=n.ssid;
+      b.onclick=()=>{$('wifi_ssid').value=n.ssid;refreshAll();box.classList.remove('show');if(n.auth)$('wifi_pass').focus()};
+      box.appendChild(b)});
+  }).catch(()=>{box.innerHTML='<div class="scan-msg">This node can’t scan for networks. Enter the SSID above.</div>'})
+  .finally(()=>{btn.disabled=false;lbl.textContent='Scan';icon.classList.remove('spinning')});
+}
+const utf8Len=s=>new TextEncoder().encode(s).length;
+
+function getState(){
+  const s={},myNode=$('node_id').value.trim()||'1';
+  SIMPLE.forEach(k=>{const v=$(k).value;s[k]=k.endsWith('_pass')?v:v.trim()});
+  s.net_key=s.net_key.toLowerCase();
+  CHECKS.forEach(k=>s[k]=$(k).checked?'1':'0');
+  for(let i=1;i<=8;i++){
+    const t=$(`ep${i}_type`).value,isMom=t==='1',isSw=isMom||t==='4',tnRaw=$(`ep${i}_tnode`).value.trim();
+    s[`ep${i}_type`]=t;
+    s[`ep${i}_pin`]=t==='0'?'255':($(`ep${i}_pin`).value||'255');
+    s[`ep${i}_rx`]=t==='3'?($(`ep${i}_rx`).value||'255'):'255';
+    s[`ep${i}_led`]=(isMom&&$(`ep${i}_ind`).checked)?($(`ep${i}_led`).value||'255'):'255';
+    s[`ep${i}_inv`]=t==='2'?$(`ep${i}_inv`).value:'1';
+    s[`ep${i}_tnode`]=isSw?(tnRaw===''?myNode:tnRaw):myNode;
+    s[`ep${i}_tep`]=isSw?$(`ep${i}_tep`).value:'0';
+  }
+  return s;
+}
+function usage(){
+  const used={};
+  for(let i=1;i<=8;i++){
+    const t=$(`ep${i}_type`).value;
+    if(t==='0')continue;
+    const p=$(`ep${i}_pin`).value;
+    if(p!=='255')(used[p]=used[p]||[]).push({i,role:t==='3'?'TX':''});
+    if(t==='3'){
+      const r=$(`ep${i}_rx`).value;
+      if(r!=='255')(used[r]=used[r]||[]).push({i,role:'RX'});
+    }
+    if(t==='1'&&$(`ep${i}_ind`).checked){
+      const l=$(`ep${i}_led`).value;
+      if(l!=='255')(used[l]=used[l]||[]).push({i,role:'LED'});
+    }
+  }
+  const dupes=new Set(Object.keys(used).filter(p=>used[p].length>1));
+  return{used,dupes};
+}
+const epTxt=(s,i)=>{
+  const t=s[`ep${i}_type`],p=s[`ep${i}_pin`]==='255'?'—':s[`ep${i}_pin`];
+  if(t==='0')return'not set up';
+  if(t==='3')return`Power meter on TX ${p} / RX ${s[`ep${i}_rx`]==='255'?'—':s[`ep${i}_rx`]}`;
+  if(t==='2')return`Relay on GPIO ${p} (${s[`ep${i}_inv`]==='0'?'Active-High':'Active-Low'})`;
+  const myNode=s.node_id||'1',tn=s[`ep${i}_tnode`],tep=s[`ep${i}_tep`];
+  const isLocal=tn==='0'||tn===myNode;
+  const tgt=tep==='0'?'HA only':(isLocal?`Local EP${tep}`:`Node ${tn} EP${tep}`);
+  const led=(t==='1'&&s[`ep${i}_led`]!=='255')?` (LED ${s[`ep${i}_led`]})`:'';
+  return`${PROFILE[t].short} on GPIO ${p}${led} → ${tgt}`;
+};
+function changes(){
+  if(!snap)return[];
+  const b=getState(),o=[];
+  SIMPLE.concat(CHECKS).forEach(k=>{
+    if(k.endsWith('_pass')){if(b[k])o.push(`${LABEL[k]} updated`);return}
+    if(snap[k]===b[k])return;
+    if(k==='net_key')o.push('Network key changed');
+    else if(CHECKS.includes(k))o.push(`${LABEL[k]}: ${b[k]==='1'?'On':'Off'}`);
+    else o.push(`${LABEL[k]}: ${snap[k]||'blank'} → ${b[k]||'blank'}`);
+  });
+  for(let i=1;i<=8;i++)if(['type','pin','rx','led','inv','tnode','tep'].some(f=>snap[`ep${i}_${f}`]!==b[`ep${i}_${f}`]))
+    o.push(`EP${i}: ${b[`ep${i}_type`]==='0'?'removed':epTxt(b,i)}`);
+  return o;
+}
+
+function syncPinSelect(sel,i,role,used){
+  [...sel.options].forEach(o=>{
+    o.dataset.base=o.dataset.base||o.textContent;
+    const oth=o.value==='255'?[]:(used[o.value]||[]).filter(e=>!(e.i===i&&e.role===role));
+    o.disabled=oth.length>0&&o.value!==sel.value;
+    o.textContent=o.dataset.base+(oth.length?` · used by EP${oth[0].i}${oth[0].role?' '+oth[0].role:''}`:'');
+  });
+}
+
+function refreshAll(){
+  const myNode=$('node_id').value.trim()||'1';
+  $('nodeBadge').textContent=`Node ${myNode} · Net ${$('net_id').value.trim()||'1'}`;
+  const kv=$('net_key').value.trim(),kOk=!kv||/^[0-9a-fA-F]{32}$/.test(kv),kh=$('keyHint');
+  kh.textContent=kv?`32-char hex PSK (${kv.length}/32${kOk?'':' · hex only'})`:'32-char hex PSK · blank keeps current';
+  kh.style.color=kOk?'':'var(--err)';
+  const{used,dupes}=usage();let active=0,vis=0;
+  for(let i=1;i<=8;i++){
+    const t=$(`ep${i}_type`).value,p=$(`ep${i}_pin`).value,r=$(`ep${i}_rx`).value,l=$(`ep${i}_led`).value;
+    const on=t!=='0',isMom=t==='1',isRock=t==='4',isPm=t==='3',isRl=t==='2',isSw=isMom||isRock;
+    const indOn=isMom&&$(`ep${i}_ind`).checked;
+    const card=$('ep_card_'+i),v=isVisible(i);
+    if(on)active++;if(v)vis++;
+    card.hidden=!v;
+    const conflict=on&&((p!=='255'&&dupes.has(p))||(isPm&&r!=='255'&&dupes.has(r))||(indOn&&l!=='255'&&dupes.has(l)));
+    card.classList.toggle('active',on);card.classList.toggle('conflict',conflict);
+    $('ep_tile_'+i).className='tile'+TONE[t];$('ep_ic_'+i).innerHTML=IC[t];
+    $('ep_title_'+i).textContent=PROFILE[t].short;
+    const tep=$(`ep${i}_tep`).value,tnRaw=$(`ep${i}_tnode`).value.trim(),tn=tnRaw===''?myNode:tnRaw;
+    const isLocal=tn==='0'||tn===myNode;
+    const ledTag=(indOn&&l!=='255')?` · LED ${l}`:'';
+    const tgtTag=tep!=='0'?(isLocal?` → Local EP${tep}`:` → N${tn} EP${tep}`):'';
+    const swSub=p==='255'?`EP${i} · no pin`:`EP${i} · GPIO ${p}${ledTag}${tgtTag}`;
+    $('ep_sub_'+i).textContent=!on?`EP${i}`:isPm?(p==='255'&&r==='255'?`EP${i} · no pins`:`EP${i} · TX ${p==='255'?'—':p} / RX ${r==='255'?'—':r}`):isSw?swSub:(p==='255'?`EP${i} · no pin`:`EP${i} · GPIO ${p}`);
+    $('ep_note_'+i).innerHTML=PROFILE[t].note;
+    $('ep_swtype_row_'+i).style.display=isSw?'flex':'none';
+    $('ep_pin_row_'+i).style.display=on?'flex':'none';
+    $('ep_rx_row_'+i).style.display=isPm?'flex':'none';
+    $('ep_inv_row_'+i).style.display=isRl?'flex':'none';
+    $('ep_tnode_row_'+i).style.display=isSw?'flex':'none';
+    $('ep_tep_row_'+i).style.display=isSw?'flex':'none';
+    $('ep_ind_row_'+i).style.display=isMom?'flex':'none';
+    $('ep_led_row_'+i).style.display=indOn?'flex':'none';
+    $('ep_pin_lbl_'+i).textContent=isPm?'UART1 TX pin':'GPIO pin';
+    $('ep_pin_hint_'+i).textContent=isPm?'Wire to PZEM-004T RX':isSw?'Wire between GPIO and GND':'ESP32-C3 SuperMini safe pins';
+    const missingPin=on&&(p==='255'||(isPm&&r==='255')||(indOn&&l==='255'));
+    const bd=$('ep_badge_'+i);
+    if(missingPin){bd.hidden=false;bd.className='pill warn';bd.textContent=isPm?'Pick pins':(indOn&&l==='255'&&p!=='255'?'Pick LED':'Pick a pin')}
+    else if(conflict){bd.hidden=false;bd.className='pill err';bd.textContent='Conflict'}
+    else bd.hidden=true;
+    syncPinSelect($(`ep${i}_pin`),i,isPm?'TX':'',used);
+    syncPinSelect($(`ep${i}_rx`),i,'RX',used);
+    syncPinSelect($(`ep${i}_led`),i,'LED',used);
+  }
+  $('epCount').textContent=`${active}/8`;
+  $('epSummary').textContent=active?`${active} active`:'None yet';
+  $('addEp').hidden=vis>=8;
+  const ssid=$('wifi_ssid').value.trim();
+  $('modeBanner').textContent=ssid?`Wi-Fi uplink on (${ssid}). The node bridges MQTT and UDP when connected.`:'ESP-NOW only. Leave the SSID blank unless bridging to your LAN or Home Assistant.';
+  updateBar();
+}
+function updateBar(){
+  if(saving||exited)return;
+  const c=changes(),bar=$('savebar'),m=$('barMsg');
+  m.className='bar-msg';
+  bar.classList.toggle('show',c.length>0);
+  m.innerHTML=c.length?`${c.length} unsaved change${c.length>1?'s':''}<small>Node reboots after saving</small>`:'';
+}
+
+function clearFieldErr(t){if(t&&t.classList&&t.classList.contains('invalid')){t.classList.remove('invalid');const d=$('err_'+t.id);if(d)d.remove()}}
+function clearErrors(){
+  document.querySelectorAll('.invalid').forEach(e=>e.classList.remove('invalid'));
+  document.querySelectorAll('.field-err').forEach(e=>e.remove());
+  ['mesh','ep','net'].forEach(t=>$('tab-'+t).classList.remove('has-err'));
+}
+function bad(id,msg,tab,ep){
+  clearErrors();$('tab-'+tab).classList.add('has-err');setTab(tab);
+  if(ep&&openEp!==ep)toggleEp(ep);
+  const el=$(id),d=document.createElement('div');
+  el.classList.add('invalid');d.className='field-err';d.id='err_'+id;d.setAttribute('role','alert');d.textContent=msg;
+  el.setAttribute('aria-describedby',d.id);(el.closest('.input-wrap')||el).after(d);
+  setTimeout(()=>{el.scrollIntoView({block:'center',behavior:'smooth'});el.focus({preventScroll:true})},80);
+  return false;
+}
+document.addEventListener('input',e=>{clearFieldErr(e.target);refreshAll()});
+document.addEventListener('change',e=>{clearFieldErr(e.target);refreshAll()});
+['input','change','pointerdown','keydown'].forEach(ev=>document.addEventListener(ev,()=>resetIdle(true),{passive:true}));
+document.addEventListener('visibilitychange',tickIdle);
+
+function validate(){
+  clearErrors();
+  const n=Number($('net_id').value);if(!Number.isInteger(n)||n<1||n>65534)return bad('net_id','Enter a Network ID from 1 to 65534.','mesh');
+  const d=Number($('node_id').value);if(!Number.isInteger(d)||d<1||d>254)return bad('node_id','Enter a Node ID from 1 to 254.','mesh');
+  const k=$('net_key').value.trim();if(k&&!/^[0-9a-fA-F]{32}$/.test(k))return bad('net_key','The key must be exactly 32 hex characters (0–9, a–f).','mesh');
+  const h=Number($('heartbeat_sec').value);if(!Number.isInteger(h)||h<0||h>65535)return bad('heartbeat_sec','Enter 0 to 65535 seconds.','mesh');
+  for(let i=1;i<=8;i++){
+    const t=$(`ep${i}_type`).value;
+    if(t==='0')continue;
+    if($(`ep${i}_pin`).value==='255')return bad(`ep${i}_pin`,t==='3'?`Pick a UART1 TX pin for EP${i}.`:`Pick a GPIO pin for EP${i}.`,'ep',i);
+    if(t==='3'&&$(`ep${i}_rx`).value==='255')return bad(`ep${i}_rx`,`Pick a UART1 RX pin for EP${i}.`,'ep',i);
+    if(t==='1'&&$(`ep${i}_ind`).checked&&$(`ep${i}_led`).value==='255')return bad(`ep${i}_led`,`Pick an LED GPIO pin for EP${i} or turn Indicator LED off.`,'ep',i);
+    if(t==='1'||t==='4'){
+      const tnRaw=$(`ep${i}_tnode`).value.trim(),tn=tnRaw===''?NaN:Number(tnRaw);
+      if(!Number.isInteger(tn)||tn<0||tn>254)return bad(`ep${i}_tnode`,'Enter a Target Node ID from 0 to 254 (0 = this node).','ep',i);
+    }
+  }
+  const{used,dupes}=usage();
+  if(dupes.size){
+    const p=[...dupes][0],e=used[p],first=e[0],last=e[e.length-1];
+    const targetId=`ep${last.i}_${last.role==='RX'?'rx':last.role==='LED'?'led':'pin'}`;
+    if(first.i===last.i){
+      if(last.role==='RX')return bad(targetId,`UART1 TX and RX on EP${last.i} cannot use the same GPIO ${p}. Pick another RX pin.`,'ep',last.i);
+      if(last.role==='LED')return bad(targetId,`Switch and LED on EP${last.i} cannot use the same GPIO ${p}. Pick another LED pin.`,'ep',last.i);
+    }
+    return bad(targetId,`GPIO ${p} is already used by EP${first.i}${first.role?' ('+first.role+')':''}. Pick another pin.`,'ep',last.i);
+  }
+  const port=Number($('mqtt_port').value);if(!Number.isInteger(port)||port<1||port>65535)return bad('mqtt_port','Enter a port from 1 to 65535.','net');
+  const lim=[['wifi_ssid',32,1,'SSID'],['wifi_pass',64,0,'Password'],['mqtt_host',64,1,'Host'],['mqtt_user',32,1,'Username'],['mqtt_pass',32,0,'Password']];
+  for(const[id,m,tr,nm]of lim){const v=tr?$(id).value.trim():$(id).value;if(utf8Len(v)>m)return bad(id,`${nm} is too long (max ${m} bytes).`,'net')}
+  return true;
+}
+
+function loadConfig(){
+  SIMPLE.forEach(k=>{if(k.endsWith('_pass'))$(k).value=''});shown={};
+  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value='1';$(`ep${i}_tep`).value='0'}
+  const done=()=>{
+    for(let i=1;i<=8;i++){const t=$(`ep${i}_type`).value;$(`ep${i}_prof`).value=(t==='1'||t==='4')?'sw':t;if(t==='1'||t==='4')$(`ep${i}_swtype`).value=t;$(`ep${i}_ind`).checked=(t==='1'&&$(`ep${i}_led`).value!=='255')}
+    const f=[1,2,3,4,5,6,7,8].find(i=>$(`ep${i}_type`).value!=='0');if(f&&f!==openEp)toggleEp(f);snap=getState();resetIdle(false);refreshAll();
+  };
+  fetch('/api/config').then(r=>r.text()).then(txt=>{
+    txt.split('\n').forEach(line=>{
+      const x=line.indexOf('=');if(x<0)return;
+      const k=line.slice(0,x).trim(),v=line.slice(x+1).trim(),el=$(k);if(!el)return;
+      if(el.type==='checkbox')el.checked=v==='1';
+      else{if((k.endsWith('_pin')||k.endsWith('_rx')||k.endsWith('_led'))&&![...el.options].some(o=>o.value===v)){const o=document.createElement('option');o.value=v;o.textContent=v==='255'?'Unassigned':`GPIO ${v} (custom)`;el.appendChild(o)}el.value=v}
+    });done();
+  }).catch(done);
+}
+function discard(){if(!changes().length)return;openSheet('Discard changes?','Everything you edited since opening this page will be reset to what is saved on the node.',[],'Discard',()=>{closeSheet();clearErrors();loadConfig()})}
+
+function exitPortal(){
+  if(saving||exited)return;
+  const c=changes();
+  const msg=c.length?'Your unsaved changes will be discarded and the node will reboot to close this setup access point.':'The node will reboot without saving any changes and close this setup access point.';
+  openSheet(c.length?'Exit without saving?':'Exit setup mode?',msg,c,'Exit & reboot',()=>{closeSheet();doExit()});
+}
+function doExit(){
+  saving=true;exited=true;if(idleIv){clearInterval(idleIv);idleIv=null}
+  $('saveBtn').disabled=true;$('discardBtn').disabled=true;$('exitBtn').disabled=true;
+  const m=$('barMsg');m.className='bar-msg';m.textContent='Rebooting node…';$('savebar').classList.add('show');
+  const fin=(t,c)=>{m.className='bar-msg '+c;m.textContent=t};
+  fetch('/api/exit',{method:'POST'}).then(r=>{
+    if(r.ok){$('idleTimer').textContent='rebooting';setDot('var(--warn)','var(--warn-soft)');fin('Exiting. Node is rebooting.','ok')}
+    else{saving=false;exited=false;$('saveBtn').disabled=false;$('discardBtn').disabled=false;$('exitBtn').disabled=false;startIdleTimer();fin(`Exit failed (HTTP ${r.status}). Try again.`,'err')}
+  }).catch(()=>{$('idleTimer').textContent='rebooting';setDot('var(--warn)','var(--warn-soft)');fin('Exiting. Connection closed while the node reboots.','ok')});
+}
+
+function save(){
+  if(saving||exited||!validate())return;
+  const c=changes();
+  openSheet('Save and reboot?','The node reboots and closes this setup access point, so you will lose this connection.',c,'Save & reboot',()=>{closeSheet();doSave()});
+}
+function doSave(){
+  const s=getState(),lines=[];
+  SIMPLE.concat(CHECKS).forEach(k=>lines.push(`${k}=${s[k]}`));
+  for(let i=1;i<=8;i++){
+    const t=s[`ep${i}_type`];
+    lines.push(`ep${i}_type=${t}`);
+    if(t!=='0'){
+      lines.push(`ep${i}_pin=${s[`ep${i}_pin`]}`);
+      lines.push(`ep${i}_rx=${s[`ep${i}_rx`]}`);
+      lines.push(`ep${i}_led=${s[`ep${i}_led`]}`);
+      lines.push(`ep${i}_inv=${s[`ep${i}_inv`]}`);
+      lines.push(`ep${i}_tnode=${s[`ep${i}_tnode`]}`);
+      lines.push(`ep${i}_tep=${s[`ep${i}_tep`]}`);
+    }
+  }
+  saving=true;exited=true;if(idleIv){clearInterval(idleIv);idleIv=null}
+  $('saveBtn').disabled=true;$('discardBtn').disabled=true;$('exitBtn').disabled=true;
+  const m=$('barMsg');m.className='bar-msg';m.textContent='Writing configuration…';$('savebar').classList.add('show');
+  const fin=(t,c)=>{m.className='bar-msg '+c;m.textContent=t};
+  fetch('/api/save',{method:'POST',body:lines.join('\n')}).then(r=>{
+    if(r.ok){$('idleTimer').textContent='rebooting';setDot('var(--warn)','var(--warn-soft)');fin('Saved. Node is rebooting.','ok')}
+    else{saving=false;exited=false;$('saveBtn').disabled=false;$('discardBtn').disabled=false;$('exitBtn').disabled=false;startIdleTimer();fin(`Save failed (HTTP ${r.status}). Try again.`,'err')}
+  }).catch(()=>{$('idleTimer').textContent='rebooting';setDot('var(--warn)','var(--warn-soft)');fin('Saved. Connection closed while the node reboots.','ok')});
+}
+
+buildEndpoints();
+loadConfig();
+startIdleTimer();
+</script>
+</body>
+</html>
