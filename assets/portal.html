@@ -16,8 +16,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .topbar-inner,.wrap{max-width:520px;margin:0 auto;padding-left:16px;padding-right:16px}
 .topbar-inner{padding-top:calc(12px + env(safe-area-inset-top));padding-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand>div{min-width:0}
 .logo{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,var(--accent2),var(--accent));color:var(--on-accent);display:grid;place-items:center;flex-shrink:0}
-h1{font-size:18px;font-weight:700;letter-spacing:-.01em;margin:0}
+h1{font-size:18px;font-weight:700;letter-spacing:-.01em;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .subtitle{margin:1px 0 0;font-size:12px;color:var(--sub);display:flex;align-items:center;gap:6px;white-space:nowrap}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft);flex-shrink:0}
 .idle-txt.warn{color:var(--warn)}.idle-txt.err{color:var(--err)}
@@ -85,6 +86,7 @@ input.invalid,select.invalid{border-color:var(--err)!important;background:var(--
 .add-btn{width:100%;margin-top:8px;min-height:50px;border:1.5px dashed var(--border);border-radius:16px;background:transparent;color:var(--accent);font-size:15px;font-weight:600;cursor:pointer;transition:background .12s}
 .add-btn:active{background:var(--accent-soft)}.add-btn[hidden]{display:none}
 .banner{padding:11px 13px;border-radius:12px;font-size:13px;font-weight:500;margin-top:12px;background:var(--accent-soft);color:var(--accent)}
+.banner.err{background:var(--err-soft);color:var(--err);display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 4px}
 details.pin-guide{margin-top:12px;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:2px 16px}
 details.pin-guide summary{min-height:46px;display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;cursor:pointer;list-style:none}
 details.pin-guide summary::-webkit-details-marker{display:none}
@@ -120,6 +122,16 @@ details[open] .chev{transform:rotate(180deg)}
 .sheet-actions{display:flex;gap:8px}.sheet-actions>*{flex:1;min-height:48px;font-size:16px;border-radius:13px}
 .sheet-actions .mini-btn{color:var(--text)}
 @media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}
+#net_key_disp{box-sizing:border-box;width:100%;min-height:44px;display:flex;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--input);color:var(--text);font-size:16px;line-height:1.25;overflow-x:auto;white-space:nowrap;-webkit-user-select:text;user-select:text;cursor:text}
+#net_key_disp.empty{color:var(--sub);opacity:.65}
+.local-locked{opacity:.5;pointer-events:none}
+.target-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%}
+.target-bar select{flex:1;min-width:150px;text-align:left}
+.target-note{margin-top:8px;font-size:12.5px;color:var(--sub);line-height:1.35}
+.target-note.err{color:var(--err)}
+.target-note.ok{color:var(--ok)}
+.local-lock-note{margin:0 0 12px;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--card);font-size:13px;color:var(--sub);display:none;align-items:center;justify-content:space-between;gap:10px}
+.local-lock-note.show{display:flex}
 </style>
 </head>
 <body>
@@ -128,24 +140,28 @@ details[open] .chev{transform:rotate(180deg)}
     <div class="logo" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M10.4 7.1 6.6 15.9M13.6 7.1l3.8 8.8M7.5 18h9"/></svg></div>
     <div><h1>NowMesh Node</h1><p class="subtitle" id="macLabel"><span class="dot" id="apDot"></span>Setup AP · <span class="mono idle-txt" id="idleTimer">5:00</span></p></div>
   </div>
-  <span class="pill mono" id="nodeBadge">Node 1 · Net 1</span>
+  <span class="pill mono" id="nodeBadge">Loading…</span>
 </div></header>
 
 <main class="wrap">
+  <div id="cfgBanner" class="banner err" style="display:none" role="alert"><span id="cfgBannerMsg">Couldn’t load saved settings from this node.</span><button type="button" class="mini-btn danger" onclick="loadConfig()">Retry</button></div>
   <section id="panel-mesh" class="panel active" role="tabpanel" aria-labelledby="tab-mesh">
     <div class="sec-head"><span class="sec-title">Mesh identity</span></div>
     <div class="card">
       <div class="row"><div><label class="lbl" for="net_id">Network ID</label><span class="hint">1–65534 · Separates meshes</span></div><input type="number" id="net_id" min="1" max="65534" value="1"></div>
-      <div class="row"><div><label class="lbl" for="node_id">Node ID</label><span class="hint">1–254 · Unique in this mesh</span></div><input type="number" id="node_id" min="1" max="254" value="1"></div>
+      <div class="row"><div><label class="lbl" for="node_id">Node ID</label><span class="hint">1–254 · Unique in this mesh</span></div><input type="number" id="node_id" min="1" max="254" value="" placeholder="—"></div>
+      <div class="row"><div><label class="lbl" for="wifi_channel">ESP-NOW channel</label><span class="hint">Must match router 2.4 GHz channel</span></div><select id="wifi_channel" style="width:140px;text-align:left"><option value="1">Ch 1</option><option value="2">Ch 2</option><option value="3">Ch 3</option><option value="4">Ch 4</option><option value="5">Ch 5</option><option value="6" selected>Ch 6</option><option value="7">Ch 7</option><option value="8">Ch 8</option><option value="9">Ch 9</option><option value="10">Ch 10</option><option value="11">Ch 11</option><option value="12">Ch 12</option><option value="13">Ch 13</option></select></div>
       <div class="row col">
         <div class="row-between">
           <div><label class="lbl" for="net_key">Network key</label><span class="hint mono" id="keyHint">32-char hex PSK</span></div>
-          <div class="chip-actions"><button type="button" class="mini-btn" onclick="genKey()">Generate</button><button type="button" class="mini-btn" id="copyBtn" onclick="copyKey()">Copy</button></div>
+          <div class="chip-actions" style="flex-wrap:wrap;justify-content:flex-end"><button type="button" class="mini-btn" id="editKeyBtn" onclick="toggleKeyEdit()">Edit</button><button type="button" class="mini-btn" onclick="genKey()">Generate</button><button type="button" class="mini-btn" id="copyBtn" onclick="copyKey()">Copy</button></div>
         </div>
-        <input type="text" id="net_key" class="wide mono" maxlength="32" spellcheck="false" autocomplete="off" placeholder="0123456789abcdef0123456789abcdef">
+        <input type="hidden" id="net_key"><div id="net_key_disp" class="wide mono empty" role="button" tabindex="0" aria-label="Network key, tap to edit">0123456789abcdef0123456789abcdef</div><input type="text" id="net_key_edit" class="wide mono" style="display:none" maxlength="32" spellcheck="false" autocomplete="off" autocapitalize="none" autocorrect="off" enterkeyhint="done" placeholder="0123456789abcdef0123456789abcdef">
       </div>
     </div>
-    <div class="sec-head"><span class="sec-title">Routing and telemetry</span></div>
+    <div class="sec-head"><span class="sec-title">Device pairing</span></div>
+<div class="card"><div class="row"><div><div class="lbl">Pair New Node To This Network</div><span class="hint" id="pairStatus">Opens a 60s ESP-NOW join window on this channel</span></div><button type="button" class="mini-btn" id="pairBtn" onclick="togglePair()">Start 60s</button></div></div>
+<div class="sec-head"><span class="sec-title">Routing and telemetry</span></div>
     <div class="card">
       <div class="row"><div><label class="lbl" for="can_relay">Backbone repeater</label><span class="hint">Forward multi-hop messages</span></div><label class="switch"><input type="checkbox" id="can_relay" checked><span class="slider"></span></label></div>
       <div class="row"><div><label class="lbl" for="heartbeat_sec">Sensor heartbeat (sec)</label><span class="hint">0 = send on change only · Default 30</span></div><input type="number" id="heartbeat_sec" min="0" max="65535" value="30"></div>
@@ -153,6 +169,37 @@ details[open] .chev{transform:rotate(180deg)}
   </section>
 
   <section id="panel-ep" class="panel" role="tabpanel" aria-labelledby="tab-ep">
+    <div class="card" style="margin-bottom:14px">
+      <div class="row col">
+        <div class="row-between" style="margin-bottom:6px">
+          <label class="lbl" for="targetNode">Target node</label>
+          <span class="hint mono" id="targetMeta" style="margin:0">Local portal</span>
+        </div>
+        <div class="target-bar">
+          <select id="targetNode" onchange="onTargetChange(this.value)"><option value="self">This node</option></select>
+          <button type="button" class="mini-btn" id="refreshNodesBtn" onclick="loadNodes(true)">Refresh</button>
+          <button type="button" class="mini-btn" id="identifyBtn" onclick="identifyTarget()">Identify</button>
+        </div>
+        <div class="target-note" id="remoteStatus"></div>
+      </div>
+      <div class="row col">
+        <div class="row-between" style="margin-bottom:6px">
+          <label class="lbl" for="device_name">Device name</label>
+          <span class="hint" style="margin:0">Shown in Home Assistant &amp; portal</span>
+        </div>
+        <input type="text" id="device_name" class="wide" maxlength="32" spellcheck="false" autocomplete="off" autocorrect="off" enterkeyhint="done" placeholder="e.g. Kitchen Switch">
+      </div>
+      <div id="remoteOnlyOpts" style="display:none">
+        <div class="row">
+          <div><label class="lbl" for="r_heartbeat_sec">Heartbeat (sec)</label><span class="hint">0 = boot announcement only</span></div>
+          <input type="number" id="r_heartbeat_sec" min="0" max="65535" value="30">
+        </div>
+        <div class="row">
+          <div><label class="lbl" for="r_can_relay">Backbone repeater</label><span class="hint">Forward frames for distant nodes</span></div>
+          <label class="switch"><input type="checkbox" id="r_can_relay" checked><span class="slider"></span></label>
+        </div>
+      </div>
+    </div>
     <div class="sec-head"><span class="sec-title">Endpoints</span><span class="hint" style="margin:0" id="epSummary"></span></div>
     <div class="ep-stack" id="epList"></div>
     <button type="button" class="add-btn" id="addEp" onclick="addEp()">+ Add endpoint</button>
@@ -229,10 +276,26 @@ const PROFILE={
   2:{short:'Relay',note:'<strong>Binary output:</strong> drives a relay module or optocoupler and publishes its state to the mesh and Home Assistant.'},
   3:{short:'Power meter',note:'<strong>PZEM-004T v4.0:</strong> select separate safe GPIOs for <strong>UART1 TX</strong> (to PZEM RX) and <strong>UART1 RX</strong> (from PZEM TX) at 9600 bps (Modbus 0x01).'},
   4:{short:'Rocker',note:'<strong>Latching rocker input:</strong> wire a standard wall rocker switch between the GPIO and GND (internal pull-up). Every physical flip toggles the target endpoint.'}};
-const SIMPLE=['net_id','node_id','net_key','heartbeat_sec','wifi_ssid','wifi_pass','mqtt_host','mqtt_port','mqtt_user','mqtt_pass'];
+const SIMPLE=['net_id','node_id','wifi_channel','net_key','heartbeat_sec','device_name','wifi_ssid','wifi_pass','mqtt_host','mqtt_port','mqtt_user','mqtt_pass'];
 const CHECKS=['can_relay','udp_bridge'];
-const LABEL={net_id:'Network ID',node_id:'Node ID',net_key:'Network key',heartbeat_sec:'Heartbeat',wifi_ssid:'Wi-Fi SSID',wifi_pass:'Wi-Fi password',mqtt_host:'MQTT host',mqtt_port:'MQTT port',mqtt_user:'MQTT username',mqtt_pass:'MQTT password',can_relay:'Backbone repeater',udp_bridge:'LAN UDP bridge'};
+const LABEL={net_id:'Network ID',node_id:'Node ID',wifi_channel:'RF channel',net_key:'Network key',heartbeat_sec:'Heartbeat',device_name:'Device name',r_heartbeat_sec:'Heartbeat',r_can_relay:'Backbone repeater',wifi_ssid:'Wi-Fi SSID',wifi_pass:'Wi-Fi password',mqtt_host:'MQTT host',mqtt_port:'MQTT port',mqtt_user:'MQTT username',mqtt_pass:'MQTT password',can_relay:'Backbone repeater',udp_bridge:'LAN UDP bridge'};
 let openEp=1,snap=null,saving=false,exited=false,shown={},idleDeadline=Date.now()+IDLE_SEC*1000,lastPing=Date.now(),idleIv=null;
+let targetNode='self',prevTarget='self',remoteRev='',remotePeers=[],remoteBusy=false,localName='',localHost=null,cfgLoaded=false,cfgLoading=true,cfgLoadSeq=0,cfgRetryT=null,bootStarted=false,customTnode={};
+const cleanName=s=>(s&&s.trim())?s.trim():'';
+const selfOptText=id=>!id?'This node':(localName?`${localName} (This node · Node ${id})`:`This node (Node ${id})`);
+function targetShortLabel(tgt){
+  if(tgt==='self')return localName||'This node';
+  const p=remotePeers.find(x=>String(x.id)===String(tgt));
+  const nm=(String(targetNode)===String(tgt)&&snap&&snap.device_name)||(p&&p.name)||'';
+  return cleanName(nm)||`Node ${tgt}`;
+}
+function syncHeader(){
+  const h1=document.querySelector('h1');
+  if(h1)h1.textContent=localName||'NowMesh Node';
+  document.title=localName?`${localName} · NowMesh`:'NowMesh Setup';
+}
+const isRemote=()=>targetNode!=='self';
+const curNode=()=>isRemote()?String(targetNode):($('node_id').value.trim()||'1');
 const pinOpts=SAFE_PINS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');
 const tepOpts='<option value="0">None (HA event only)</option>'+[1,2,3,4,5,6,7,8].map(n=>`<option value="${n}">EP${n}</option>`).join('');
 const chev='<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
@@ -258,9 +321,11 @@ function buildEndpoints(){
         <select id="ep${i}_rx" style="width:190px;text-align:left">${pinOpts}</select></div>
       <div class="row" id="ep_inv_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_inv">Trigger polarity</label><span class="hint">Optocoupler boards = Active-Low</span></div>
         <select id="ep${i}_inv" style="width:190px;text-align:left"><option value="1">Active-Low (GND)</option><option value="0">Active-High (3.3V)</option></select></div>
-      <div class="row" id="ep_tnode_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_tnode">Target Node ID</label><span class="hint">0 or this Node ID = local relay</span></div>
-        <input type="number" id="ep${i}_tnode" min="0" max="254" value="1"></div>
-      <div class="row" id="ep_tep_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_tep">Target Endpoint</label><span class="hint">Relay endpoint to toggle on press</span></div>
+      <div class="row col" id="ep_tnode_row_${i}" style="display:none"><div class="row-between"><div><label class="lbl" for="ep${i}_tnode_sel">Target node</label><span class="hint">Peer or Custom ID for offline nodes</span></div>
+        <select id="ep${i}_tnode_sel" style="width:190px;text-align:left" onchange="onTnodeSel(${i},this.value)"></select></div>
+        <div class="row-between" id="ep_tnode_cust_${i}" style="display:none"><label class="hint" for="ep${i}_tnode" style="margin:0">Node ID (1–254, 0 = local)</label>
+        <input type="number" id="ep${i}_tnode" min="0" max="254" value="1" oninput="refreshAll()"></div></div>
+      <div class="row" id="ep_tep_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_tep">Target Endpoint</label><span class="hint" id="ep_tep_hint_${i}">Relay endpoint to toggle on press</span></div>
         <select id="ep${i}_tep" style="width:190px;text-align:left">${tepOpts}</select></div>
       <div class="row" id="ep_ind_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_ind">Indicator LED</label><span class="hint">Night locator · lit when load is off</span></div>
         <label class="switch"><input type="checkbox" id="ep${i}_ind" onchange="onIndChange(${i})"><span class="slider"></span></label></div>
@@ -275,8 +340,10 @@ function buildEndpoints(){
 
 const fmtIdle=s=>`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
 function setDot(c,s){const d=$('apDot');d.style.background=c;d.style.boxShadow=s?`0 0 0 3px ${s}`:'none'}
+let _lastIdle='';
 function renderIdle(left){
-  const cls='mono idle-txt'+(left<=15?' err':left<=60?' warn':''),txt=fmtIdle(left);
+  const cls='mono idle-txt'+(left<=15?' err':left<=60?' warn':''),txt=fmtIdle(left),sig=cls+'|'+txt;
+  if(sig===_lastIdle)return;_lastIdle=sig;
   const t=$('idleTimer'),l=$('idleLbl');t.className=cls;t.textContent=txt;l.className=cls;l.textContent=txt;
 }
 function tickIdle(){
@@ -302,19 +369,19 @@ function startIdleTimer(){if(idleIv)clearInterval(idleIv);idleIv=setInterval(tic
 function setTab(n){['mesh','ep','net'].forEach(t=>{const a=t===n;$('tab-'+t).setAttribute('aria-selected',a);$('panel-'+t).classList.toggle('active',a)})}
 function toggleEp(i){openEp=openEp===i?0:i;for(let k=1;k<=8;k++){const o=k===openEp;$('ep_card_'+k).classList.toggle('open',o);$('ep_card_'+k).querySelector('.ep-head').setAttribute('aria-expanded',o)}}
 function addEp(){for(let i=1;i<=8;i++)if(!isVisible(i)){shown[i]=true;refreshAll();if(openEp!==i)toggleEp(i);$('ep_card_'+i).scrollIntoView({block:'center',behavior:'smooth'});return}}
-function removeEp(i){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value=$('node_id').value.trim()||'1';$(`ep${i}_tep`).value='0';shown[i]=false;clearFieldErr($(`ep${i}_led`));if(openEp===i)toggleEp(i);refreshAll()}
+function removeEp(i){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value=curNode();$(`ep${i}_tep`).value='0';delete customTnode[i];shown[i]=false;clearFieldErr($(`ep${i}_led`));clearFieldErr($(`ep${i}_tnode`));if(openEp===i)toggleEp(i);refreshAll()}
 function isVisible(i){return $(`ep${i}_type`).value!=='0'||!!shown[i]}
 function onProfChange(i){
   const pf=$(`ep${i}_prof`).value;
   if(pf==='0'){$(`ep${i}_type`).value='0';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255'}
-  else if(pf==='sw'){const cur=$(`ep${i}_type`).value;if(cur!=='1'&&cur!=='4')$(`ep${i}_type`).value='1';$(`ep${i}_swtype`).value=$(`ep${i}_type`).value;$(`ep${i}_rx`).value='255';if($(`ep${i}_tnode`).value.trim()==='')$(`ep${i}_tnode`).value=$('node_id').value.trim()||'1'}
+  else if(pf==='sw'){const cur=$(`ep${i}_type`).value;if(cur!=='1'&&cur!=='4')$(`ep${i}_type`).value='1';$(`ep${i}_swtype`).value=$(`ep${i}_type`).value;$(`ep${i}_rx`).value='255';if($(`ep${i}_tnode`).value.trim()==='')$(`ep${i}_tnode`).value=curNode()}
   else{$(`ep${i}_type`).value=pf;if(pf!=='3')$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false}
   clearFieldErr($(`ep${i}_led`));refreshAll();
 }
 function onSwTypeChange(i){
   const v=$(`ep${i}_swtype`).value;
   $(`ep${i}_type`).value=v;
-  if($(`ep${i}_tnode`).value.trim()==='')$(`ep${i}_tnode`).value=$('node_id').value.trim()||'1';
+  if($(`ep${i}_tnode`).value.trim()==='')$(`ep${i}_tnode`).value=curNode();
   if(v!=='1')clearFieldErr($(`ep${i}_led`));
   refreshAll();
 }
@@ -323,7 +390,37 @@ function togglePass(id){const e=$(id);e.type=e.type==='password'?'text':'passwor
 function doGen(){const b=new Uint8Array(16);crypto.getRandomValues(b);$('net_key').value=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');refreshAll()}
 function genKey(){if(!$('net_key').value.trim())return doGen();
   openSheet('Replace network key?','Other nodes still using the old key will stop talking to this one until you update them too.',[],'Replace key',()=>{closeSheet();doGen()})}
-function copyKey(){const v=$('net_key').value.trim();if(!v)return;navigator.clipboard?.writeText(v).then(()=>{const b=$('copyBtn');b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1400)}).catch(()=>{})}
+function fallbackCopy(t){
+  let ok=false;
+  const onCopy=e=>{
+    if(e.clipboardData){e.clipboardData.setData('text/plain',t);e.preventDefault();}
+  };
+  document.addEventListener('copy',onCopy,true);
+  const ta=document.createElement('textarea');
+  ta.value=t;
+  ta.setAttribute('inputmode','none');
+  ta.style.cssText='position:fixed;top:0;left:0;width:2em;height:2em;padding:0;border:0;outline:none;box-shadow:none;background:transparent;color:transparent;caret-color:transparent;font-size:16px;-webkit-user-select:text;user-select:text';
+  document.body.appendChild(ta);
+  try{
+    ta.focus({preventScroll:true});
+    ta.select();
+    ta.setSelectionRange(0,t.length);
+    ok=document.execCommand('copy');
+  }catch(_){}
+  document.removeEventListener('copy',onCopy,true);
+  try{ta.blur();}catch(_){}
+  ta.remove();
+  return ok;
+}
+function copyKey(){
+  const v=$('net_key').value.trim();if(!v)return;
+  const b=$('copyBtn'),done=ok=>{b.textContent=ok?'Copied':'Copy failed';setTimeout(()=>b.textContent='Copy',1600)};
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(v).then(()=>done(true)).catch(()=>done(fallbackCopy(v)));
+    return;
+  }
+  done(fallbackCopy(v));
+}
 
 function openSheet(title,text,items,okText,onOk){
   $('sheetTitle').textContent=title;$('sheetText').textContent=text;
@@ -339,6 +436,7 @@ function bars(r){const n=r>=-55?4:r>=-67?3:r>=-78?2:1;return `<svg width="17" he
 function scanWifi(){
   const btn=$('scanBtn'),lbl=$('scanLbl'),icon=$('scanIcon'),box=$('scanBox');
   resetIdle(false);
+  if(pairActive){box.innerHTML='<div class="scan-msg">Wi-Fi scan paused while pairing is active.</div>';box.classList.add('show');return}
   btn.disabled=true;lbl.textContent='Scanning…';icon.classList.add('spinning');
   box.innerHTML='<div class="scan-msg">Scanning nearby 2.4 GHz networks…</div>';box.classList.add('show');
   fetch('/api/scan').then(r=>{if(!r.ok||r.redirected||(r.headers.get('content-type')||'').includes('text/html'))throw 0;return r.text()}).then(txt=>{
@@ -359,10 +457,16 @@ function scanWifi(){
 const utf8Len=s=>new TextEncoder().encode(s).length;
 
 function getState(){
-  const s={},myNode=$('node_id').value.trim()||'1';
-  SIMPLE.forEach(k=>{const v=$(k).value;s[k]=k.endsWith('_pass')?v:v.trim()});
-  s.net_key=s.net_key.toLowerCase();
-  CHECKS.forEach(k=>s[k]=$(k).checked?'1':'0');
+  const s={},myNode=curNode();
+  if(isRemote()){
+    s.device_name=$('device_name').value.trim();
+    s.r_heartbeat_sec=$('r_heartbeat_sec').value.trim();
+    s.r_can_relay=$('r_can_relay').checked?'1':'0';
+  }else{
+    SIMPLE.forEach(k=>{const v=$(k).value;s[k]=k.endsWith('_pass')?v:v.trim()});
+    s.net_key=s.net_key.toLowerCase();
+    CHECKS.forEach(k=>s[k]=$(k).checked?'1':'0');
+  }
   for(let i=1;i<=8;i++){
     const t=$(`ep${i}_type`).value,isMom=t==='1',isSw=isMom||t==='4',tnRaw=$(`ep${i}_tnode`).value.trim();
     s[`ep${i}_type`]=t;
@@ -399,7 +503,7 @@ const epTxt=(s,i)=>{
   if(t==='0')return'not set up';
   if(t==='3')return`Power meter on TX ${p} / RX ${s[`ep${i}_rx`]==='255'?'—':s[`ep${i}_rx`]}`;
   if(t==='2')return`Relay on GPIO ${p} (${s[`ep${i}_inv`]==='0'?'Active-High':'Active-Low'})`;
-  const myNode=s.node_id||'1',tn=s[`ep${i}_tnode`],tep=s[`ep${i}_tep`];
+  const myNode=isRemote()?String(targetNode):(s.node_id||'1'),tn=s[`ep${i}_tnode`],tep=s[`ep${i}_tep`];
   const isLocal=tn==='0'||tn===myNode;
   const tgt=tep==='0'?'HA only':(isLocal?`Local EP${tep}`:`Node ${tn} EP${tep}`);
   const led=(t==='1'&&s[`ep${i}_led`]!=='255')?` (LED ${s[`ep${i}_led`]})`:'';
@@ -408,13 +512,21 @@ const epTxt=(s,i)=>{
 function changes(){
   if(!snap)return[];
   const b=getState(),o=[];
-  SIMPLE.concat(CHECKS).forEach(k=>{
-    if(k.endsWith('_pass')){if(b[k])o.push(`${LABEL[k]} updated`);return}
-    if(snap[k]===b[k])return;
-    if(k==='net_key')o.push('Network key changed');
-    else if(CHECKS.includes(k))o.push(`${LABEL[k]}: ${b[k]==='1'?'On':'Off'}`);
-    else o.push(`${LABEL[k]}: ${snap[k]||'blank'} → ${b[k]||'blank'}`);
-  });
+  if(isRemote()){
+    ['device_name','r_heartbeat_sec','r_can_relay'].forEach(k=>{
+      if(snap[k]===b[k])return;
+      if(k==='r_can_relay')o.push(`${LABEL[k]}: ${b[k]==='1'?'On':'Off'}`);
+      else o.push(`${LABEL[k]}: ${snap[k]||'blank'} → ${b[k]||'blank'}`);
+    });
+  }else{
+    SIMPLE.concat(CHECKS).forEach(k=>{
+      if(k.endsWith('_pass')){if(b[k])o.push(`${LABEL[k]} updated`);return}
+      if(snap[k]===b[k])return;
+      if(k==='net_key')o.push('Network key changed');
+      else if(CHECKS.includes(k))o.push(`${LABEL[k]}: ${b[k]==='1'?'On':'Off'}`);
+      else o.push(`${LABEL[k]}: ${snap[k]||'blank'} → ${b[k]||'blank'}`);
+    });
+  }
   for(let i=1;i<=8;i++)if(['type','pin','rx','led','inv','tnode','tep'].some(f=>snap[`ep${i}_${f}`]!==b[`ep${i}_${f}`]))
     o.push(`EP${i}: ${b[`ep${i}_type`]==='0'?'removed':epTxt(b,i)}`);
   return o;
@@ -429,9 +541,91 @@ function syncPinSelect(sel,i,role,used){
   });
 }
 
+function localRelayMask(){let m=0;for(let k=1;k<=8;k++)if($(`ep${k}_type`).value==='2')m|=(1<<(k-1));return m}
+function pickerPeers(myNode){
+  if(!isRemote()||!localHost||String(localHost.id)===myNode)return remotePeers;
+  const out=remotePeers.filter(x=>String(x.id)!==String(localHost.id)&&String(x.id)!==myNode);
+  out.push(localHost);
+  out.sort((a,b)=>a.id-b.id);
+  return out;
+}
+function targetRelayInfo(tn,myNode){
+  if(tn==='0'||tn===myNode)return{local:true,hasInfo:true,mask:localRelayMask()};
+  const p=pickerPeers(myNode).find(x=>String(x.id)===tn);
+  return(p&&p.hasInfo)?{local:false,hasInfo:true,mask:p.relayMask|0}:{local:false,hasInfo:false,mask:0};
+}
+function onTnodeSel(i,v){
+  const tnEl=$(`ep${i}_tnode`);
+  clearFieldErr(tnEl);
+  if(v==='custom'){
+    customTnode[i]=true;
+    refreshAll();
+    tnEl.focus();
+    return;
+  }
+  delete customTnode[i];
+  tnEl.value=(v==='self')?curNode():v;
+  refreshAll();
+}
+function syncTargetPickers(i,myNode){
+  const tnEl=$(`ep${i}_tnode`),sel=$(`ep${i}_tnode_sel`),cust=$(`ep_tnode_cust_${i}`),tepEl=$(`ep${i}_tep`),hint=$(`ep_tep_hint_${i}`);
+  if(!sel||!tepEl)return;
+  const tnRaw=tnEl.value.trim(),tnNum=tnRaw===''?NaN:Number(tnRaw);
+  const validNum=tnRaw!==''&&Number.isInteger(tnNum)&&tnNum>=0&&tnNum<=254;
+  const tnStr=validNum?String(tnNum):tnRaw;
+  const isLocal=validNum&&(tnNum===0||tnStr===myNode);
+  const peers=pickerPeers(myNode);
+  const peerMatch=validNum&&!isLocal&&peers.some(p=>String(p.id)===tnStr);
+  const useCustom=!!customTnode[i]||!validNum||(!isLocal&&!peerMatch);
+  const remNm=cleanName($('device_name').value);
+  const selfLbl=isRemote()?(remNm?`${remNm} (Node ${myNode} · local)`:`Node ${myNode} (local)`):selfOptText(myNode);
+  let nOpts=`<option value="self">${escHtml(selfLbl)}</option>`;
+  peers.forEach(p=>{
+    const pn=cleanName(p.name);
+    nOpts+=`<option value="${p.id}">${pn?`${escHtml(pn)} (Node ${p.id})`:`Node ${p.id}`}</option>`;
+  });
+  nOpts+='<option value="custom">Custom ID…</option>';
+  if(sel.dataset.h!==nOpts){sel.dataset.h=nOpts;sel.innerHTML=nOpts;}
+  sel.value=useCustom?'custom':(isLocal?'self':tnStr);
+  if(cust)cust.style.display=useCustom?'flex':'none';
+  const curTep=tepEl.value||'0';
+  const tnEff=validNum?tnStr:myNode;
+  const info=targetRelayInfo(tnEff,myNode);
+  let eOpts='<option value="0">None (HA event only)</option>';
+  if(info.hasInfo){
+    const relays=[],others=[];
+    for(let k=1;k<=8;k++){
+      if(info.mask&(1<<(k-1)))relays.push(`<option value="${k}">EP${k} (Relay)</option>`);
+      else others.push(`<option value="${k}">EP${k}</option>`);
+    }
+    eOpts+=relays.join('');
+    if(others.length)eOpts+=`<optgroup label="${relays.length?'Other slots (not a Relay yet)':'All slots (no Relay set yet)'}">${others.join('')}</optgroup>`;
+  }else{
+    for(let k=1;k<=8;k++)eOpts+=`<option value="${k}">EP${k}</option>`;
+  }
+  if(tepEl.dataset.h!==eOpts){tepEl.dataset.h=eOpts;tepEl.innerHTML=eOpts;}
+  tepEl.value=curTep;
+  if(hint){
+    if(curTep!=='0'&&info.hasInfo&&!(info.mask&(1<<(Number(curTep)-1)))){
+      hint.textContent=`EP${curTep} is not currently a Relay on ${info.local?'this node':'Node '+tnEff} (OK for staged swaps).`;
+      hint.style.color='var(--warn)';
+    }else if(curTep!=='0'&&!info.hasInfo){
+      hint.textContent='Target node not seen yet — saved for when it comes online.';
+      hint.style.color='';
+    }else if(info.hasInfo&&!info.mask){
+      hint.textContent=`No Relay endpoints on ${info.local?'this node':'Node '+tnEff} yet.`;
+      hint.style.color='';
+    }else{
+      hint.textContent='Relay endpoint to toggle on press';
+      hint.style.color='';
+    }
+  }
+}
 function refreshAll(){
-  const myNode=$('node_id').value.trim()||'1';
-  $('nodeBadge').textContent=`Node ${myNode} · Net ${$('net_id').value.trim()||'1'}`;
+  const localId=$('node_id').value.trim(),myNode=curNode();
+  $('nodeBadge').textContent=cfgLoaded?`Node ${localId||'1'} · Net ${$('net_id').value.trim()||'1'}`:(cfgLoading?'Loading…':'Load failed');
+  const selfOpt=$('targetNode')&&$('targetNode').querySelector('option[value="self"]');if(selfOpt)selfOpt.textContent=selfOptText(cfgLoaded?(localId||'1'):'');
+  syncHeader();
   const kv=$('net_key').value.trim(),kOk=!kv||/^[0-9a-fA-F]{32}$/.test(kv),kh=$('keyHint');
   kh.textContent=kv?`32-char hex PSK (${kv.length}/32${kOk?'':' · hex only'})`:'32-char hex PSK · blank keeps current';
   kh.style.color=kOk?'':'var(--err)';
@@ -472,20 +666,25 @@ function refreshAll(){
     syncPinSelect($(`ep${i}_pin`),i,isPm?'TX':'',used);
     syncPinSelect($(`ep${i}_rx`),i,'RX',used);
     syncPinSelect($(`ep${i}_led`),i,'LED',used);
+    if(isSw)syncTargetPickers(i,myNode);
   }
   $('epCount').textContent=`${active}/8`;
   $('epSummary').textContent=active?`${active} active`:'None yet';
   $('addEp').hidden=vis>=8;
   const ssid=$('wifi_ssid').value.trim();
   $('modeBanner').textContent=ssid?`Wi-Fi uplink on (${ssid}). The node bridges MQTT and UDP when connected.`:'ESP-NOW only. Leave the SSID blank unless bridging to your LAN or Home Assistant.';
+  if(window.syncKeyView)window.syncKeyView();
+  if(window.syncTargetUi)window.syncTargetUi();
   updateBar();
 }
 function updateBar(){
   if(saving||exited)return;
-  const c=changes(),bar=$('savebar'),m=$('barMsg');
+  const c=changes(),bar=$('savebar'),m=$('barMsg'),sb=$('saveBtn');
   m.className='bar-msg';
+  if(sb){sb.textContent=isRemote()?`Apply to Node ${targetNode}`:'Save & reboot';sb.disabled=!isRemote()&&!cfgLoaded;}
   bar.classList.toggle('show',c.length>0);
-  m.innerHTML=c.length?`${c.length} unsaved change${c.length>1?'s':''}<small>Node reboots after saving</small>`:'';
+  const sub=isRemote()?`Node ${targetNode} reboots · portal stays open`:'Node reboots after saving';
+  m.innerHTML=c.length?`${c.length} unsaved change${c.length>1?'s':''}<small>${sub}</small>`:'';
 }
 
 function clearFieldErr(t){if(t&&t.classList&&t.classList.contains('invalid')){t.classList.remove('invalid');const d=$('err_'+t.id);if(d)d.remove()}}
@@ -497,23 +696,32 @@ function clearErrors(){
 function bad(id,msg,tab,ep){
   clearErrors();$('tab-'+tab).classList.add('has-err');setTab(tab);
   if(ep&&openEp!==ep)toggleEp(ep);
-  const el=$(id),d=document.createElement('div');
-  el.classList.add('invalid');d.className='field-err';d.id='err_'+id;d.setAttribute('role','alert');d.textContent=msg;
+  if(id==='net_key'&&window.openKeyEdit)window.openKeyEdit();
+  const el=(id==='net_key'&&$('net_key_edit'))||$(id),d=document.createElement('div');
+  el.classList.add('invalid');d.className='field-err';d.id='err_'+el.id;d.setAttribute('role','alert');d.textContent=msg;
   el.setAttribute('aria-describedby',d.id);(el.closest('.input-wrap')||el).after(d);
   setTimeout(()=>{el.scrollIntoView({block:'center',behavior:'smooth'});el.focus({preventScroll:true})},80);
   return false;
 }
-document.addEventListener('input',e=>{clearFieldErr(e.target);refreshAll()});
+document.addEventListener('input',e=>{if(e.target&&e.target.tagName==='SELECT')return;clearFieldErr(e.target);refreshAll()});
 document.addEventListener('change',e=>{clearFieldErr(e.target);refreshAll()});
 ['input','change','pointerdown','keydown'].forEach(ev=>document.addEventListener(ev,()=>resetIdle(true),{passive:true}));
 document.addEventListener('visibilitychange',tickIdle);
 
 function validate(){
   clearErrors();
-  const n=Number($('net_id').value);if(!Number.isInteger(n)||n<1||n>65534)return bad('net_id','Enter a Network ID from 1 to 65534.','mesh');
-  const d=Number($('node_id').value);if(!Number.isInteger(d)||d<1||d>254)return bad('node_id','Enter a Node ID from 1 to 254.','mesh');
-  const k=$('net_key').value.trim();if(k&&!/^[0-9a-fA-F]{32}$/.test(k))return bad('net_key','The key must be exactly 32 hex characters (0–9, a–f).','mesh');
-  const h=Number($('heartbeat_sec').value);if(!Number.isInteger(h)||h<0||h>65535)return bad('heartbeat_sec','Enter 0 to 65535 seconds.','mesh');
+  const dn=$('device_name').value.trim();
+  if(utf8Len(dn)>32)return bad('device_name','Device name is too long (max 32 bytes).','ep');
+  if(dn.includes('|'))return bad('device_name','Device name cannot contain "|".','ep');
+  if(isRemote()){
+    const rh=Number($('r_heartbeat_sec').value);
+    if(!Number.isInteger(rh)||rh<0||rh>65535)return bad('r_heartbeat_sec','Enter 0 to 65535 seconds.','ep');
+  }else{
+    const n=Number($('net_id').value);if(!Number.isInteger(n)||n<1||n>65534)return bad('net_id','Enter a Network ID from 1 to 65534.','mesh');
+    const d=Number($('node_id').value);if(!Number.isInteger(d)||d<1||d>254)return bad('node_id','Enter a Node ID from 1 to 254.','mesh');
+    const k=$('net_key').value.trim();if(k&&!/^[0-9a-fA-F]{32}$/.test(k))return bad('net_key','The key must be exactly 32 hex characters (0–9, a–f).','mesh');
+    const h=Number($('heartbeat_sec').value);if(!Number.isInteger(h)||h<0||h>65535)return bad('heartbeat_sec','Enter 0 to 65535 seconds.','mesh');
+  }
   for(let i=1;i<=8;i++){
     const t=$(`ep${i}_type`).value;
     if(t==='0')continue;
@@ -535,29 +743,67 @@ function validate(){
     }
     return bad(targetId,`GPIO ${p} is already used by EP${first.i}${first.role?' ('+first.role+')':''}. Pick another pin.`,'ep',last.i);
   }
-  const port=Number($('mqtt_port').value);if(!Number.isInteger(port)||port<1||port>65535)return bad('mqtt_port','Enter a port from 1 to 65535.','net');
-  const lim=[['wifi_ssid',32,1,'SSID'],['wifi_pass',64,0,'Password'],['mqtt_host',64,1,'Host'],['mqtt_user',32,1,'Username'],['mqtt_pass',32,0,'Password']];
-  for(const[id,m,tr,nm]of lim){const v=tr?$(id).value.trim():$(id).value;if(utf8Len(v)>m)return bad(id,`${nm} is too long (max ${m} bytes).`,'net')}
+  if(!isRemote()){
+    const port=Number($('mqtt_port').value);if(!Number.isInteger(port)||port<1||port>65535)return bad('mqtt_port','Enter a port from 1 to 65535.','net');
+    const lim=[['wifi_ssid',32,1,'SSID'],['wifi_pass',64,0,'Password'],['mqtt_host',64,1,'Host'],['mqtt_user',32,1,'Username'],['mqtt_pass',32,0,'Password']];
+    for(const[id,m,tr,nm]of lim){const v=tr?$(id).value.trim():$(id).value;if(utf8Len(v)>m)return bad(id,`${nm} is too long (max ${m} bytes).`,'net')}
+  }
   return true;
 }
 
-function loadConfig(){
-  SIMPLE.forEach(k=>{if(k.endsWith('_pass'))$(k).value=''});shown={};
-  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value='1';$(`ep${i}_tep`).value='0'}
-  const done=()=>{
-    for(let i=1;i<=8;i++){const t=$(`ep${i}_type`).value;$(`ep${i}_prof`).value=(t==='1'||t==='4')?'sw':t;if(t==='1'||t==='4')$(`ep${i}_swtype`).value=t;$(`ep${i}_ind`).checked=(t==='1'&&$(`ep${i}_led`).value!=='255')}
-    const f=[1,2,3,4,5,6,7,8].find(i=>$(`ep${i}_type`).value!=='0');if(f&&f!==openEp)toggleEp(f);snap=getState();resetIdle(false);refreshAll();
-  };
-  fetch('/api/config').then(r=>r.text()).then(txt=>{
-    txt.split('\n').forEach(line=>{
-      const x=line.indexOf('=');if(x<0)return;
-      const k=line.slice(0,x).trim(),v=line.slice(x+1).trim(),el=$(k);if(!el)return;
-      if(el.type==='checkbox')el.checked=v==='1';
-      else{if((k.endsWith('_pin')||k.endsWith('_rx')||k.endsWith('_led'))&&![...el.options].some(o=>o.value===v)){const o=document.createElement('option');o.value=v;o.textContent=v==='255'?'Unassigned':`GPIO ${v} (custom)`;el.appendChild(o)}el.value=v}
-    });done();
-  }).catch(done);
+function setCfgBanner(show,msg){
+  const b=$('cfgBanner');if(!b)return;
+  if(msg&&$('cfgBannerMsg'))$('cfgBannerMsg').textContent=msg;
+  b.style.display=show?'flex':'none';
 }
-function discard(){if(!changes().length)return;openSheet('Discard changes?','Everything you edited since opening this page will be reset to what is saved on the node.',[],'Discard',()=>{closeSheet();clearErrors();loadConfig()})}
+function loadConfig(onDone){
+  const seq=++cfgLoadSeq;
+  if(cfgRetryT){clearTimeout(cfgRetryT);cfgRetryT=null;}
+  cfgLoading=true;cfgLoaded=false;snap=null;setCfgBanner(false);
+  SIMPLE.forEach(k=>{if(k.endsWith('_pass'))$(k).value=''});$('device_name').value=localName;shown={};customTnode={};
+  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value='1';$(`ep${i}_tep`).value='0'}
+  refreshAll();
+  const delays=[350,600,900];
+  const finish=ok=>{
+    if(seq!==cfgLoadSeq)return;
+    cfgLoading=false;cfgLoaded=ok;
+    if(ok){
+      setCfgBanner(false);
+      for(let i=1;i<=8;i++){const t=$(`ep${i}_type`).value;$(`ep${i}_prof`).value=(t==='1'||t==='4')?'sw':t;if(t==='1'||t==='4')$(`ep${i}_swtype`).value=t;$(`ep${i}_ind`).checked=(t==='1'&&$(`ep${i}_led`).value!=='255')}
+      const f=[1,2,3,4,5,6,7,8].find(i=>$(`ep${i}_type`).value!=='0');if(f&&f!==openEp)toggleEp(f);
+      snap=getState();const _hid=parseInt(snap.node_id||'0',10);if(_hid>0&&_hid<255)localHost={id:_hid,name:localName,hasInfo:true,relayMask:localRelayMask()};resetIdle(false);
+    }else{
+      setCfgBanner(true,'Couldn’t load saved settings from this node.');
+    }
+    refreshAll();
+    if(onDone)onDone(ok);
+  };
+  const attempt=n=>{
+    if(seq!==cfgLoadSeq||isRemote())return;
+    const ac=window.AbortController?new AbortController():null;
+    const to=ac?setTimeout(()=>ac.abort(),2500):null;
+    const opts=ac?{cache:'no-store',signal:ac.signal}:{cache:'no-store'};
+    fetch('/api/config',opts).then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.text()}).then(txt=>{
+      if(to)clearTimeout(to);
+      if(seq!==cfgLoadSeq||isRemote())return;
+      if(!txt||!txt.includes('node_id='))throw new Error('BAD_CFG');
+      $('device_name').value='';
+      txt.split('\n').forEach(line=>{
+        const x=line.indexOf('=');if(x<0)return;
+        const k=line.slice(0,x).trim(),v=line.slice(x+1).trim(),el=$(k);if(!el)return;
+        if(el.type==='checkbox')el.checked=v==='1';
+        else{if((k.endsWith('_pin')||k.endsWith('_rx')||k.endsWith('_led'))&&![...el.options].some(o=>o.value===v)){const o=document.createElement('option');o.value=v;o.textContent=v==='255'?'Unassigned':`GPIO ${v} (custom)`;el.appendChild(o)}el.value=v}
+      });localName=cleanName($('device_name').value);finish(true);
+    }).catch(()=>{
+      if(to)clearTimeout(to);
+      if(seq!==cfgLoadSeq||isRemote())return;
+      if(n<delays.length)cfgRetryT=setTimeout(()=>attempt(n+1),delays[n]);
+      else finish(false);
+    });
+  };
+  attempt(0);
+}
+function discard(){if(!changes().length)return;openSheet('Discard changes?','Everything you edited since loading this node will be reset to its saved settings.',[],'Discard',()=>{closeSheet();clearErrors();if(isRemote())loadRemoteConfig(targetNode);else loadConfig()})}
 
 function exitPortal(){
   if(saving||exited)return;
@@ -579,6 +825,10 @@ function doExit(){
 function save(){
   if(saving||exited||!validate())return;
   const c=changes();
+  if(isRemote()){
+    openSheet(`Apply to Node ${targetNode}?`,`Node ${targetNode} validates these settings over the mesh, writes flash, and reboots itself. You stay connected to this portal.`,c,`Apply to Node ${targetNode}`,()=>{closeSheet();doRemoteSave()});
+    return;
+  }
   openSheet('Save and reboot?','The node reboots and closes this setup access point, so you will lose this connection.',c,'Save & reboot',()=>{closeSheet();doSave()});
 }
 function doSave(){
@@ -606,9 +856,313 @@ function doSave(){
   }).catch(()=>{$('idleTimer').textContent='rebooting';setDot('var(--warn)','var(--warn-soft)');fin('Saved. Connection closed while the node reboots.','ok')});
 }
 
+let pairActive=false,pairIv=null,_lastPair='';
+function renderPair(st){
+  const sig=`${st.active||''}|${st.remaining||''}|${st.last_joined||''}`;
+  if(sig===_lastPair)return;_lastPair=sig;
+  pairActive=st.active==='1';
+  const btn=$('pairBtn'),lbl=$('pairStatus'),scan=$('scanBtn');
+  if(scan&&scan.disabled!==pairActive)scan.disabled=pairActive;
+  const bt=pairActive?'Stop':'Start 60s';
+  const lt=pairActive?`Join window open · ${st.remaining}s left`:(st.last_joined&&st.last_joined!=='0'?`Last joined: Node ${st.last_joined} · Ready`:'Opens a 60s ESP-NOW join window on this channel');
+  if(btn&&btn.textContent!==bt)btn.textContent=bt;
+  if(lbl&&lbl.textContent!==lt)lbl.textContent=lt;
+}
+function pollPair(){
+  if(remoteBusy||cfgLoading||exited)return;
+  fetch('/api/pair/status',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
+    if(!t)return;const st={};t.split('\n').forEach(l=>{const i=l.indexOf('=');if(i>0)st[l.slice(0,i)]=l.slice(i+1)});renderPair(st);
+  }).catch(()=>{});
+}
+function togglePair(){
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  resetIdle(false);
+  fetch(pairActive?'/api/pair/stop':'/api/pair/start',{method:'POST'}).then(()=>setTimeout(pollPair,120)).catch(()=>{});
+}
+(function(){
+  const nk=$('net_key'),disp=$('net_key_disp'),ed=$('net_key_edit'),eb=$('editKeyBtn'),lbl=document.querySelector('label[for="net_key"]');
+  if(!nk||!disp||!ed)return;
+  const PH='0123456789abcdef0123456789abcdef';
+  let editing=false,closingFromBtn=false,closeT=null;
+  const sync=()=>{
+    const v=nk.value;
+    disp.textContent=v||PH;
+    disp.classList.toggle('empty',!v);
+    if(ed.value!==v)ed.value=v;
+  };
+  window.syncKeyView=sync;
+  const open=()=>{
+    if(editing)return;
+    editing=true;
+    ed.value=nk.value;
+    disp.style.display='none';
+    ed.style.display='block';
+    void ed.offsetHeight;
+    if(eb)eb.textContent='Done';
+    ed.focus();
+    try{const n=ed.value.length;ed.setSelectionRange(n,n);}catch(_){}
+  };
+  const close=()=>{
+    if(!editing)return;
+    editing=false;
+    nk.value=ed.value;
+    ed.style.display='none';
+    disp.style.display='flex';
+    if(eb)eb.textContent='Edit';
+    sync();
+    refreshAll();
+  };
+  window.openKeyEdit=open;
+  const armClose=()=>{
+    if(editing){closingFromBtn=true;clearTimeout(closeT);closeT=setTimeout(()=>{closingFromBtn=false;},450);}
+  };
+  if(eb){
+    eb.addEventListener('pointerdown',armClose,{passive:true});
+    eb.addEventListener('touchstart',armClose,{passive:true});
+    eb.addEventListener('mousedown',e=>{if(editing)e.preventDefault();});
+  }
+  window.toggleKeyEdit=()=>{
+    if(closingFromBtn){
+      closingFromBtn=false;clearTimeout(closeT);
+      if(editing){ed.blur();close();}
+      return;
+    }
+    if(editing){ed.blur();close();}else open();
+  };
+  ed.addEventListener('input',()=>{nk.value=ed.value;clearFieldErr(nk);});
+  ed.addEventListener('change',()=>{nk.value=ed.value;clearFieldErr(nk);});
+  ed.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();ed.blur();}});
+  ed.addEventListener('blur',close);
+  disp.addEventListener('click',()=>{
+    const sel=window.getSelection?String(window.getSelection()):'';
+    if(!sel)open();
+  });
+  disp.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}});
+  if(lbl)lbl.addEventListener('click',()=>{if(!editing)open();});
+  sync();
+})();
+function setRemoteNote(msg,cls){
+  const el=$('remoteStatus');if(!el)return;
+  el.className='target-note'+(cls?' '+cls:'');
+  el.textContent=msg||'';
+}
+function ensureLockNotes(){
+  ['mesh','net'].forEach(t=>{
+    const p=$('panel-'+t);if(!p||$('lock_note_'+t))return;
+    const d=document.createElement('div');
+    d.className='local-lock-note';d.id='lock_note_'+t;
+    d.innerHTML='<span>Editing remote <strong id="lock_lbl_'+t+'"></strong>. Local settings are paused.</span><button type="button" class="mini-btn" onclick="onTargetChange(\'self\')">Back to This node</button>';
+    p.prepend(d);
+  });
+}
+function syncTargetUi(){
+  ensureLockNotes();
+  const rem=isRemote();
+  $('remoteOnlyOpts').style.display=rem?'block':'none';
+  $('targetMeta').textContent=rem?`Remote${remoteRev?' · rev '+remoteRev:''}`:'Local portal';
+  ['mesh','net'].forEach(t=>{
+    const ln=$('lock_note_'+t);
+    if(ln){ln.classList.toggle('show',rem);const lb=$('lock_lbl_'+t);if(lb)lb.textContent=`Node ${targetNode}`;}
+    const p=$('panel-'+t);if(!p)return;
+    p.querySelectorAll('.card').forEach(c=>{
+      c.classList.toggle('local-locked',rem);
+    });
+  });
+}
+function escHtml(s){
+  return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function renderPeerOptions(){
+  const sel=$('targetNode');if(!sel)return;
+  const localId=cfgLoaded?($('node_id').value.trim()||'1'):'';
+  const cur=targetNode;
+  let opts=`<option value="self">${escHtml(selfOptText(localId))}</option>`;
+  const ids=new Set();
+  remotePeers.forEach(p=>{
+    ids.add(String(p.id));
+    const pn=cleanName(p.name);
+    const age=p.age<60?`${p.age}s`:`${Math.floor(p.age/60)}m`;
+    opts+=`<option value="${p.id}">${pn?`${escHtml(pn)} (Node ${p.id} · ${age})`:`Node ${p.id} (${age})`}</option>`;
+  });
+  if(cur!=='self'&&!ids.has(String(cur))){
+    opts+=`<option value="${cur}">Node ${cur} (selected)</option>`;
+  }
+  sel.innerHTML=opts;
+  sel.value=cur;
+}
+function loadNodes(refresh){
+  const btn=$('refreshNodesBtn');
+  if(refresh){resetIdle(false);if(btn)btn.disabled=true;if(isRemote())setRemoteNote('Scanning mesh nodes…','');}
+  remoteBusy=true;
+  fetch(refresh?'/api/nodes?refresh=1':'/api/nodes',{cache:'no-store'}).then(r=>r.ok?r.text():'').then(txt=>{
+    const list=[];
+    txt.split('\n').forEach(line=>{
+      const l=line.trim();if(!l)return;
+      const p=l.split('|'),id=parseInt(p[0],10);
+      if(!id||id>=255)return;
+      const mask=p[5]?parseInt(p[5],16)&0xff:0;
+      list.push({id,name:p[1]||'',hasInfo:p[2]==='1',rev:p[3]||'',age:parseInt(p[4]||'0',10)||0,relayMask:isNaN(mask)?0:mask});
+    });
+    remotePeers=list;
+    renderPeerOptions();
+    if(!saving&&!exited){const myN=curNode();for(let i=1;i<=8;i++)if($(`ep${i}_type`).value==='1'||$(`ep${i}_type`).value==='4')syncTargetPickers(i,myN);}
+    if(refresh&&!isRemote())setRemoteNote(list.length?`Found ${list.length} peer node${list.length>1?'s':''} on the mesh.`:'No other nodes replied yet.','');
+    else if(refresh&&isRemote()){
+      const f=list.find(x=>String(x.id)===String(targetNode));
+      setRemoteNote(f?`Node ${targetNode} online · seen ${f.age}s ago`:`Node ${targetNode} did not reply to refresh`,f?'':'err');
+    }
+  }).catch(()=>{if(refresh)setRemoteNote('Could not refresh node list.','err');})
+  .finally(()=>{remoteBusy=false;if(btn)btn.disabled=false;});
+}
+function identifyTarget(){
+  if(remoteBusy)return;
+  resetIdle(false);
+  const btn=$('identifyBtn'),tgt=targetNode;
+  if(btn)btn.disabled=true;
+  const label=targetShortLabel(tgt);
+  setRemoteNote(`Blinking ${label} (GPIO 8)…`,'');
+  fetch(`/api/remote/identify?node=${encodeURIComponent(tgt)}&secs=5`,{method:'POST'})
+    .then(r=>setRemoteNote(r.ok?`Blinking ${label} for 5 s.`:`Identify failed (HTTP ${r.status}).`,r.ok?'ok':'err'))
+    .catch(()=>setRemoteNote('Identify request failed.','err'))
+    .finally(()=>{if(btn)btn.disabled=false;});
+}
+function applyTargetSwitch(next){
+  clearErrors();
+  targetNode=next;prevTarget=next;
+  if($('targetNode'))$('targetNode').value=next;
+  if(next==='self'){
+    remoteRev='';
+    setRemoteNote('','');
+    loadConfig();
+  }else{
+    cfgLoadSeq++;
+    if(cfgRetryT){clearTimeout(cfgRetryT);cfgRetryT=null;}
+    cfgLoading=false;setCfgBanner(false);
+    loadRemoteConfig(next);
+  }
+}
+function onTargetChange(next){
+  if(saving||exited)return;
+  if(next===prevTarget)return;
+  if(changes().length){
+    $('targetNode').value=prevTarget;
+    openSheet('Switch node?','Unsaved edits on the current node will be discarded.',[],'Switch & discard',()=>{closeSheet();applyTargetSwitch(next)});
+    return;
+  }
+  applyTargetSwitch(next);
+}
+function resetEpControls(defNode){
+  shown={};customTnode={};
+  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value=defNode;$(`ep${i}_tep`).value='0'}
+}
+function applyEpLine(k,v){
+  const el=$(k);if(!el)return;
+  if((k.endsWith('_pin')||k.endsWith('_rx')||k.endsWith('_led'))&&![...el.options].some(o=>o.value===v)){
+    const o=document.createElement('option');o.value=v;o.textContent=v==='255'?'Unassigned':`GPIO ${v} (custom)`;el.appendChild(o);
+  }
+  el.value=v;
+}
+function loadRemoteConfig(nodeId){
+  resetIdle(false);
+  remoteBusy=true;remoteRev='';
+  setRemoteNote(`Loading Node ${nodeId}…`,'');
+  resetEpControls(String(nodeId));
+  $('device_name').value='';$('r_heartbeat_sec').value='30';$('r_can_relay').checked=true;
+  syncTargetUi();
+  fetch(`/api/remote/config?node=${encodeURIComponent(nodeId)}`,{cache:'no-store'})
+    .then(r=>{if(!r.ok)throw new Error(`HTTP ${r.status}`);return r.text()})
+    .then(txt=>{
+      if(String(targetNode)!==String(nodeId))return;
+      txt.split('\n').forEach(line=>{
+        const x=line.indexOf('=');if(x<0)return;
+        const k=line.slice(0,x).trim(),v=line.slice(x+1).trim();
+        if(k==='cfg_rev')remoteRev=v;
+        else if(k==='device_name')$('device_name').value=v;
+        else if(k==='heartbeat_sec')$('r_heartbeat_sec').value=v;
+        else if(k==='can_relay')$('r_can_relay').checked=v==='1';
+        else if(k.startsWith('ep'))applyEpLine(k,v);
+      });
+      for(let i=1;i<=8;i++){const t=$(`ep${i}_type`).value;$(`ep${i}_prof`).value=(t==='1'||t==='4')?'sw':t;if(t==='1'||t==='4')$(`ep${i}_swtype`).value=t;$(`ep${i}_ind`).checked=(t==='1'&&$(`ep${i}_led`).value!=='255')}
+      const f=[1,2,3,4,5,6,7,8].find(i=>$(`ep${i}_type`).value!=='0');if(f&&f!==openEp)toggleEp(f);
+      snap=getState();
+      const rp=remotePeers.find(x=>String(x.id)===String(nodeId));
+      if(rp){rp.name=snap.device_name;rp.hasInfo=true;rp.relayMask=localRelayMask();renderPeerOptions();}
+      setRemoteNote(`Loaded Node ${nodeId} · rev ${remoteRev||'----'}`,'ok');
+      refreshAll();
+    })
+    .catch(()=>{
+      if(String(targetNode)!==String(nodeId))return;
+      setRemoteNote(`Node ${nodeId} didn’t respond (offline or out of range).`,'err');
+      snap=getState();
+      refreshAll();
+    })
+    .finally(()=>{remoteBusy=false;});
+}
+function remoteErrText(code,detail){
+  if(code==='BAD_PIN')return`Invalid GPIO pin${detail&&detail!=='0'?' on EP'+detail:''}.`;
+  if(code==='CONFLICT')return`Duplicate GPIO conflict${detail&&detail!=='0'?' on EP'+detail:''}.`;
+  if(code==='REV_MISMATCH')return'Node config changed elsewhere. Tap Refresh & re-select to reload.';
+  if(code==='BAD_NAME')return'Device name rejected (max 32 UTF-8 bytes, no "|").';
+  if(code==='BAD_TARGET')return`Invalid target endpoint${detail&&detail!=='0'?' on EP'+detail:''}.`;
+  if(code==='BUSY')return'Node is busy (local portal or rebooting).';
+  if(code==='FLASH')return'Target node failed writing flash.';
+  if(code==='TIMEOUT')return`Node ${targetNode} didn’t respond (offline or out of range).`;
+  return`Apply failed (${code}).`;
+}
+function doRemoteSave(){
+  if(!remoteRev){setRemoteNote(`Load Node ${targetNode} first before applying changes.`,'err');return}
+  const s=getState(),lines=[`expected_rev=${remoteRev}`,`device_name=${s.device_name}`,`can_relay=${s.r_can_relay}`,`heartbeat_sec=${s.r_heartbeat_sec}`];
+  for(let i=1;i<=8;i++){
+    const t=s[`ep${i}_type`];
+    lines.push(`ep${i}_type=${t}`);
+    if(t!=='0'){
+      lines.push(`ep${i}_pin=${s[`ep${i}_pin`]}`);
+      lines.push(`ep${i}_rx=${s[`ep${i}_rx`]}`);
+      lines.push(`ep${i}_led=${s[`ep${i}_led`]}`);
+      lines.push(`ep${i}_inv=${s[`ep${i}_inv`]}`);
+      lines.push(`ep${i}_tnode=${s[`ep${i}_tnode`]}`);
+      lines.push(`ep${i}_tep=${s[`ep${i}_tep`]}`);
+    }
+  }
+  saving=true;remoteBusy=true;resetIdle(false);
+  $('saveBtn').disabled=true;$('discardBtn').disabled=true;
+  const m=$('barMsg');m.className='bar-msg';m.textContent=`Sending to Node ${targetNode}…`;$('savebar').classList.add('show');
+  fetch(`/api/remote/save?node=${encodeURIComponent(targetNode)}`,{method:'POST',body:lines.join('\n')})
+    .then(r=>r.text().then(t=>({ok:r.ok,status:r.status,txt:t})))
+    .then(({ok,txt})=>{
+      const kv={};txt.split('\n').forEach(l=>{const x=l.indexOf('=');if(x>0)kv[l.slice(0,x).trim()]=l.slice(x+1).trim()});
+      if(ok&&kv.code==='OK'){
+        if(kv.rev)remoteRev=kv.rev;
+        snap=getState();
+        const rp=remotePeers.find(x=>String(x.id)===String(targetNode));
+        if(rp){rp.name=snap.device_name;rp.hasInfo=true;rp.relayMask=localRelayMask();renderPeerOptions();}
+        const unchanged=kv.detail==='1';
+        const msg=unchanged?`No changes needed on Node ${targetNode}.`:`Applied to Node ${targetNode} · rebooting…`;
+        setRemoteNote(msg,'ok');
+        m.className='bar-msg ok';m.textContent=msg;
+        setTimeout(()=>{if(!changes().length)$('savebar').classList.remove('show')},2400);
+        if(!unchanged)setTimeout(()=>loadNodes(false),2800);
+      }else{
+        const msg=remoteErrText(kv.code||'ERROR',kv.detail||'0');
+        setRemoteNote(msg,'err');
+        m.className='bar-msg err';m.textContent=msg;
+      }
+    })
+    .catch(()=>{
+      const msg=`Connection error sending to Node ${targetNode}.`;
+      setRemoteNote(msg,'err');
+      m.className='bar-msg err';m.textContent=msg;
+    })
+    .finally(()=>{saving=false;remoteBusy=false;$('saveBtn').disabled=false;$('discardBtn').disabled=false;syncTargetUi();});
+}
 buildEndpoints();
-loadConfig();
 startIdleTimer();
+loadConfig(ok=>{
+  if(bootStarted)return;
+  bootStarted=true;
+  pollPair();pairIv=setInterval(pollPair,1500);
+  if(ok)setTimeout(()=>loadNodes(true),250);
+});
 </script>
 </body>
 </html>

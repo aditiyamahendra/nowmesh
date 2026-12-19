@@ -16,6 +16,52 @@ pub const MAX_FRAME_LEN: usize = HEADER_LEN + MAX_PAYLOAD_LEN + MIC_LEN; // 42 b
 pub const BROADCAST_NODE: u8 = 0xFF;
 pub const DEFAULT_TTL: u8 = 4;
 
+// --- Batch 3: Remote Provisioning (all payloads <= 24 bytes) ---
+pub const REMOTE_CFG_LEN: usize = 84;
+pub const REMOTE_CFG_CHUNK_LEN: usize = 18;
+pub const REMOTE_CFG_CHUNKS: usize = 5; // 5 * 18 = 90 >= 84
+pub const NODE_FLAG_CAN_RELAY: u8 = 0x01;
+
+pub const CFG_ACK_OK: u8 = 0;
+pub const CFG_ACK_BAD_PIN: u8 = 1;
+pub const CFG_ACK_CONFLICT: u8 = 2;
+pub const CFG_ACK_REV_MISMATCH: u8 = 3;
+pub const CFG_ACK_INCOMPLETE: u8 = 4;
+pub const CFG_ACK_BAD_CRC: u8 = 5;
+pub const CFG_ACK_FLASH: u8 = 6;
+pub const CFG_ACK_BUSY: u8 = 7;
+pub const CFG_ACK_BAD_NAME: u8 = 8;
+pub const CFG_ACK_BAD_KIND: u8 = 10;
+pub const CFG_ACK_BAD_TARGET: u8 = 11;
+
+pub const fn crc16_ccitt(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0xFFFF;
+    let mut i = 0;
+    while i < data.len() {
+        crc ^= (data[i] as u16) << 8;
+        let mut b = 0;
+        while b < 8 {
+            if (crc & 0x8000) != 0 {
+                crc = (crc << 1) ^ 0x1021;
+            } else {
+                crc <<= 1;
+            }
+            b += 1;
+        }
+        i += 1;
+    }
+    crc
+}
+
+/// Returns the largest byte index <= `max_len` that ends on a valid UTF-8 char boundary.
+pub fn truncate_utf8_len(bytes: &[u8], max_len: usize) -> usize {
+    let mut end = bytes.len().min(max_len);
+    while end > 0 && core::str::from_utf8(&bytes[..end]).is_err() {
+        end -= 1;
+    }
+    end
+}
+
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
@@ -57,9 +103,70 @@ pub enum Payload {
     Telemetry { sensor_type: u8, value: i32 },
     /// Packed 6-metric electrical reading from a PZEM-004T v4.0 endpoint.
     PowerReport(PowerReading),
+    /// Probe whether a candidate node_id is already active on this mesh.
+    IdProbe,
+    /// Reply from a node confirming it owns its node_id.
+    IdBusy,
+    /// Broadcast request to open the 60s join window on mesh peers (seconds).
+    PermitJoin(u8),
+    /// Blink target node's GPIO8 in a distinct rapid strobe for `secs` seconds.
+    Identify { secs: u8 },
+    /// Compact node directory announcement (name truncated to 16 UTF-8 bytes).
+    NodeInfo {
+        flags: u8,
+        relay_mask: u8,
+        cfg_rev: u16,
+        name_len: u8,
+        name: [u8; 16],
+    },
+    /// Request remote node's 84-byte editable config blob in 5 chunks.
+    CfgGet { req_id: u16 },
+    /// One 18-byte chunk (`idx` 0..=4) of a remote config read response.
+    CfgData {
+        req_id: u16,
+        cfg_rev: u16,
+        idx: u8,
+        data: [u8; REMOTE_CFG_CHUNK_LEN],
+    },
+    /// One 18-byte chunk (`idx` 0..=4) of a remote config write request.
+    CfgSetChunk {
+        req_id: u16,
+        expected_rev: u16,
+        idx: u8,
+        data: [u8; REMOTE_CFG_CHUNK_LEN],
+    },
+    /// Broadcast probe asking mesh peers to reply with `NodeInfo`.
+    NodeQuery,
+    /// Commit staged remote config chunks if `expected_rev` and `crc16` match.
+    CfgCommit {
+        req_id: u16,
+        expected_rev: u16,
+        crc16: u16,
+    },
+    /// Acknowledgement for `CfgCommit` (sent before delayed reboot on `CFG_ACK_OK`).
+    CfgAck {
+        req_id: u16,
+        status: u8,
+        new_rev: u16,
+        detail: u8,
+    },
 }
 
 impl Payload {
+    pub fn is_provisioning(&self) -> bool {
+        matches!(
+            self,
+            Self::Identify { .. }
+                | Self::NodeInfo { .. }
+                | Self::CfgGet { .. }
+                | Self::CfgData { .. }
+                | Self::CfgSetChunk { .. }
+                | Self::NodeQuery
+                | Self::CfgCommit { .. }
+                | Self::CfgAck { .. }
+        )
+    }
+
     pub fn encode(&self, out: &mut [u8; MAX_PAYLOAD_LEN]) -> usize {
         match *self {
             Self::Toggle => {
@@ -115,6 +222,121 @@ impl Payload {
                 out[1..18].copy_from_slice(&reading.to_bytes());
                 18
             }
+            Self::IdProbe => {
+                out[0] = 0x40;
+                1
+            }
+            Self::IdBusy => {
+                out[0] = 0x41;
+                1
+            }
+            Self::PermitJoin(secs) => {
+                out[0] = 0x42;
+                out[1] = secs;
+                2
+            }
+            Self::Identify { secs } => {
+                out[0] = 0x50;
+                out[1] = secs;
+                2
+            }
+            Self::NodeInfo {
+                flags,
+                relay_mask,
+                cfg_rev,
+                name_len,
+                name,
+            } => {
+                let rev = cfg_rev.to_be_bytes();
+                let nlen = name_len.min(16);
+                out[0] = 0x51;
+                out[1] = flags;
+                out[2] = relay_mask;
+                out[3] = rev[0];
+                out[4] = rev[1];
+                out[5] = nlen;
+                out[6..22].copy_from_slice(&name);
+                22
+            }
+            Self::CfgGet { req_id } => {
+                let r = req_id.to_be_bytes();
+                out[0] = 0x52;
+                out[1] = r[0];
+                out[2] = r[1];
+                3
+            }
+            Self::CfgData {
+                req_id,
+                cfg_rev,
+                idx,
+                data,
+            } => {
+                let r = req_id.to_be_bytes();
+                let rev = cfg_rev.to_be_bytes();
+                out[0] = 0x53;
+                out[1] = r[0];
+                out[2] = r[1];
+                out[3] = rev[0];
+                out[4] = rev[1];
+                out[5] = idx;
+                out[6..24].copy_from_slice(&data);
+                24
+            }
+            Self::CfgSetChunk {
+                req_id,
+                expected_rev,
+                idx,
+                data,
+            } => {
+                let r = req_id.to_be_bytes();
+                let rev = expected_rev.to_be_bytes();
+                out[0] = 0x54;
+                out[1] = r[0];
+                out[2] = r[1];
+                out[3] = rev[0];
+                out[4] = rev[1];
+                out[5] = idx;
+                out[6..24].copy_from_slice(&data);
+                24
+            }
+            Self::NodeQuery => {
+                out[0] = 0x55;
+                1
+            }
+            Self::CfgCommit {
+                req_id,
+                expected_rev,
+                crc16,
+            } => {
+                let r = req_id.to_be_bytes();
+                let rev = expected_rev.to_be_bytes();
+                let c = crc16.to_be_bytes();
+                out[0] = 0x56;
+                out[1] = r[0];
+                out[2] = r[1];
+                out[3] = rev[0];
+                out[4] = rev[1];
+                out[5] = c[0];
+                out[6] = c[1];
+                7
+            }
+            Self::CfgAck {
+                req_id,
+                status,
+                new_rev,
+                detail,
+            } => {
+                let r = req_id.to_be_bytes();
+                let rev = new_rev.to_be_bytes();
+                out[0] = 0x57;
+                out[1] = r[0];
+                out[2] = r[1];
+                out[3] = status;
+                out[4] = rev[0];
+                out[5] = rev[1];
+                out[6] = detail;
+                7
+            }
         }
     }
 
@@ -146,6 +368,78 @@ impl Payload {
                 Some(Self::Telemetry { sensor_type, value })
             }
             0x31 => Some(Self::PowerReport(PowerReading::from_bytes(buf.get(1..18)?)?)),
+            0x40 => Some(Self::IdProbe),
+            0x41 => Some(Self::IdBusy),
+            0x42 => Some(Self::PermitJoin(*buf.get(1)?)),
+            0x50 => Some(Self::Identify { secs: *buf.get(1)? }),
+            0x51 => {
+                let slice = buf.get(1..22)?;
+                let name_len = slice[4];
+                if name_len > 16 {
+                    return None;
+                }
+                let mut name = [0u8; 16];
+                name.copy_from_slice(&slice[5..21]);
+                Some(Self::NodeInfo {
+                    flags: slice[0],
+                    relay_mask: slice[1],
+                    cfg_rev: u16::from_be_bytes([slice[2], slice[3]]),
+                    name_len,
+                    name,
+                })
+            }
+            0x52 => {
+                let req_id = u16::from_be_bytes([*buf.get(1)?, *buf.get(2)?]);
+                Some(Self::CfgGet { req_id })
+            }
+            0x53 => {
+                let slice = buf.get(1..24)?;
+                let idx = slice[4];
+                if idx as usize >= REMOTE_CFG_CHUNKS {
+                    return None;
+                }
+                let mut data = [0u8; REMOTE_CFG_CHUNK_LEN];
+                data.copy_from_slice(&slice[5..23]);
+                Some(Self::CfgData {
+                    req_id: u16::from_be_bytes([slice[0], slice[1]]),
+                    cfg_rev: u16::from_be_bytes([slice[2], slice[3]]),
+                    idx,
+                    data,
+                })
+            }
+            0x54 => {
+                let slice = buf.get(1..24)?;
+                let idx = slice[4];
+                if idx as usize >= REMOTE_CFG_CHUNKS {
+                    return None;
+                }
+                let mut data = [0u8; REMOTE_CFG_CHUNK_LEN];
+                data.copy_from_slice(&slice[5..23]);
+                Some(Self::CfgSetChunk {
+                    req_id: u16::from_be_bytes([slice[0], slice[1]]),
+                    expected_rev: u16::from_be_bytes([slice[2], slice[3]]),
+                    idx,
+                    data,
+                })
+            }
+            0x55 => Some(Self::NodeQuery),
+            0x56 => {
+                let slice = buf.get(1..7)?;
+                Some(Self::CfgCommit {
+                    req_id: u16::from_be_bytes([slice[0], slice[1]]),
+                    expected_rev: u16::from_be_bytes([slice[2], slice[3]]),
+                    crc16: u16::from_be_bytes([slice[4], slice[5]]),
+                })
+            }
+            0x57 => {
+                let slice = buf.get(1..7)?;
+                Some(Self::CfgAck {
+                    req_id: u16::from_be_bytes([slice[0], slice[1]]),
+                    status: slice[2],
+                    new_rev: u16::from_be_bytes([slice[3], slice[4]]),
+                    detail: slice[5],
+                })
+            }
             _ => None,
         }
     }

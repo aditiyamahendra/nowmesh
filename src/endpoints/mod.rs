@@ -13,10 +13,10 @@ use crate::protocol::{Gesture, Payload, BROADCAST_NODE};
 use crate::pzem::{PowerReading, PzemDriver};
 use crate::PORTAL_REQ_CH;
 
-const DEBOUNCE_MS: u64 = 25;
+const DEBOUNCE_MS: u64 = 35;
 const ROCKER_DEBOUNCE_MS: u64 = 45;
-const DOUBLE_CLICK_MS: u64 = 280;
-const LONG_PRESS_MS: u64 = 650;
+const DOUBLE_CLICK_MS: u64 = 380;
+const LONG_PRESS_MS: u64 = 1000;
 
 pub struct OutboundCommand {
     pub src_ep: u8,
@@ -246,7 +246,9 @@ impl<'d> EndpointEngine<'d> {
                                             dst_ep: 0xFF,
                                             payload: Payload::Scene(double_press_scene),
                                         });
-                                    } else if target_node > 0 {
+                                    }
+                                    // Always emit ButtonEvent(Double) so Home Assistant receives it
+                                    if target_node > 0 {
                                         let _ = out_cmds.push(OutboundCommand {
                                             src_ep: ep_num,
                                             dst_node: target_node,
@@ -254,18 +256,10 @@ impl<'d> EndpointEngine<'d> {
                                             payload: Payload::ButtonEvent(Gesture::Double),
                                         });
                                     }
-                                } else if double_press_scene > 0 {
-                                    // Wait briefly to see if a second click arrives
+                                } else {
+                                    // Always wait briefly for a second click (even when double_press_scene == 0)
                                     slot.btn.pending_single = true;
                                     slot.btn.last_release = Some(now);
-                                } else if target_node > 0 {
-                                    // Instant toggle when double-press is disabled
-                                    let _ = out_cmds.push(OutboundCommand {
-                                        src_ep: ep_num,
-                                        dst_node: target_node,
-                                        dst_ep: target_ep,
-                                        payload: Payload::Toggle,
-                                    });
                                 }
                             }
                         }
@@ -277,6 +271,7 @@ impl<'d> EndpointEngine<'d> {
                             if now.duration_since(start) >= Duration::from_millis(LONG_PRESS_MS) {
                                 slot.btn.long_fired = true;
                                 slot.btn.pending_single = false;
+                                slot.btn.last_release = None;
                                 if target_node > 0 {
                                     let _ = out_cmds.push(OutboundCommand {
                                         src_ep: ep_num,
@@ -290,7 +285,7 @@ impl<'d> EndpointEngine<'d> {
                     }
 
                     // Flush delayed single press if double-click window expired
-                    if slot.btn.pending_single {
+                    if slot.btn.pending_single && !slot.btn.stable_pressed {
                         if let Some(rel) = slot.btn.last_release {
                             if now.duration_since(rel) >= Duration::from_millis(DOUBLE_CLICK_MS) {
                                 slot.btn.pending_single = false;

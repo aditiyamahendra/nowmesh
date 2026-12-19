@@ -139,6 +139,18 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
     }
 
     topic.clear();
+    topic.clear();
+    payload.clear();
+    let _ = write!(topic, "homeassistant/button/nowmesh_{}_{}_permit_join/config", cfg.net_id, cfg.node_id);
+    let _ = write!(
+        payload,
+        r#"{{"name":"{} Allow Join","uniq_id":"nowmesh_{}_{}_permit_join","cmd_t":"nowmesh/{}/{}/permit_join/set","pl_prs":"PRESS","avty_t":"nowmesh/{}/{}/status","dev":{{"ids":["nowmesh_{}_{}"],"name":"{}","mf":"NowMesh","mdl":"ESP32-C3"}}}}"#,
+        cfg.device_name.as_str(), cfg.net_id, cfg.node_id, cfg.net_id, cfg.node_id,
+        cfg.net_id, cfg.node_id, cfg.net_id, cfg.node_id, cfg.device_name.as_str(),
+    );
+    mqtt_publish(&mut socket, &mut pkt, topic.as_str(), payload.as_bytes(), true).await?;
+
+    topic.clear();
     let _ = write!(topic, "nowmesh/{}/{}/+/set", cfg.net_id, cfg.node_id);
     mqtt_subscribe(&mut socket, &mut pkt, 1, topic.as_str()).await?;
 
@@ -254,6 +266,20 @@ fn handle_broker_packet(buf: &[u8], cfg: &NodeConfig) {
 
     let mut prefix = heapless::String::<40>::new();
     let _ = write!(prefix, "nowmesh/{}/{}/ep", cfg.net_id, cfg.node_id);
+    let mut pj_topic = heapless::String::<64>::new();
+    let _ = write!(pj_topic, "nowmesh/{}/{}/permit_join/set", cfg.net_id, cfg.node_id);
+    if topic == pj_topic.as_str() {
+        if msg.eq_ignore_ascii_case(b"PRESS") || msg == b"1" {
+            let _ = crate::JOIN_WINDOW_CH.try_send(());
+            let _ = crate::LOCAL_RX_CH.try_send(MeshFrame {
+                net_id: cfg.net_id, origin_id: cfg.node_id, epoch: cfg.boot_epoch, seq_num: 0,
+                ttl: DEFAULT_TTL, src_node: cfg.node_id, src_ep: 0,
+                dst_node: crate::protocol::BROADCAST_NODE, dst_ep: 0xFF,
+                payload: Payload::PermitJoin(60),
+            });
+        }
+        return;
+    }
     let Some(ep_str) = topic.strip_prefix(prefix.as_str()).and_then(|r| r.strip_suffix("/set")) else { return };
     let Ok(ep) = ep_str.parse::<u8>() else { return };
     if ep == 0 || (ep as usize) > MAX_ENDPOINTS { return; }

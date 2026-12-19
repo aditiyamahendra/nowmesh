@@ -18,10 +18,17 @@ pub struct MeshRouter {
     seen: [u64; DEDUP_SLOTS],
     cursor: usize,
     tx_seq: u32,
+    seen_nodes: [u8; 32],
 }
 
 impl MeshRouter {
     pub const fn new(my_id: u8, net_id: u16, epoch: u8, can_relay: bool) -> Self {
+        let mut seen_nodes = [0u8; 32];
+        // Reserve node IDs 0 and 255.
+        seen_nodes[0] |= 1;
+        seen_nodes[31] |= 0x80;
+        seen_nodes[(my_id / 8) as usize] |= 1 << (my_id % 8);
+
         Self {
             my_id,
             net_id,
@@ -30,6 +37,7 @@ impl MeshRouter {
             seen: [0; DEDUP_SLOTS],
             cursor: 0,
             tx_seq: 1,
+            seen_nodes,
         }
     }
 
@@ -37,9 +45,31 @@ impl MeshRouter {
         self.my_id
     }
 
+    pub fn net_id(&self) -> u16 {
+        self.net_id
+    }
+
     #[allow(dead_code)]
     pub fn set_can_relay(&mut self, can_relay: bool) {
         self.can_relay = can_relay;
+    }
+
+    pub fn mark_node_seen(&mut self, id: u8) {
+        self.seen_nodes[(id / 8) as usize] |= 1 << (id % 8);
+    }
+
+    pub fn is_node_seen(&self, id: u8) -> bool {
+        (self.seen_nodes[(id / 8) as usize] & (1 << (id % 8))) != 0
+    }
+
+    /// Returns the lowest unused node ID in `1..=254` based on observed traffic.
+    pub fn suggest_free_node_id(&self) -> Option<u8> {
+        for id in 1u8..=254 {
+            if !self.is_node_seen(id) {
+                return Some(id);
+            }
+        }
+        None
     }
 
     /// Builds an outbound frame stamped with this node's origin, boot epoch,
@@ -89,6 +119,8 @@ impl MeshRouter {
             return RouteAction::Drop;
         }
 
+        self.mark_node_seen(frame.origin_id);
+
         let key = frame.dedup_key();
         if self.is_seen(key) {
             return RouteAction::Drop;
@@ -117,6 +149,8 @@ impl MeshRouter {
         if frame.net_id == self.net_id {
             return RouteAction::Drop;
         }
+
+        self.mark_node_seen(frame.origin_id);
 
         let key = frame.dedup_key();
         if self.is_seen(key) {

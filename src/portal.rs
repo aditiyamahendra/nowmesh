@@ -5,6 +5,25 @@ use embassy_time::{with_timeout, Duration, Instant, Timer};
 static PORTAL_HTML_GZ: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/portal.html.gz"));
 const PORTAL_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+pub static PORTAL_PAIR_CMD_CH: embassy_sync::channel::Channel<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    u8,
+    2,
+> = embassy_sync::channel::Channel::new();
+
+pub static PORTAL_PAIR_STATE: embassy_sync::blocking_mutex::Mutex<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    core::cell::Cell<(bool, u8, u8)>,
+> = embassy_sync::blocking_mutex::Mutex::new(core::cell::Cell::new((false, 0, 0))); // (active, remaining_sec, last_joined_id)
+
+pub fn set_portal_pair_state(active: bool, remaining_sec: u8, last_joined_id: u8) {
+    PORTAL_PAIR_STATE.lock(|c| c.set((active, remaining_sec, last_joined_id)));
+}
+
+pub fn get_portal_pair_state() -> (bool, u8, u8) {
+    PORTAL_PAIR_STATE.lock(|c| c.get())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PortalEndpointKind {
     Unused = 0,
@@ -41,6 +60,7 @@ pub struct PortalEndpoint {
 pub struct PortalConfig {
     pub net_id: u16,
     pub node_id: u8,
+    pub wifi_channel: u8,
     pub net_key: [u8; 16],
     pub can_relay: bool,
     pub heartbeat_sec: u16,
@@ -56,6 +76,8 @@ pub struct PortalConfig {
     pub mqtt_user_len: u8,
     pub mqtt_pass: [u8; 32],
     pub mqtt_pass_len: u8,
+    pub device_name: [u8; 32],
+    pub device_name_len: u8,
     pub endpoints: [PortalEndpoint; 8],
 }
 
@@ -117,8 +139,45 @@ where
             if write_all(&mut socket, &resp_buf[..hdr_len]).await.is_ok() {
                 let _ = write_all(&mut socket, PORTAL_HTML_GZ).await;
             }
+        } else if req.starts_with(b"POST /api/pair/start ") {
+            last_activity = Instant::now();
+            let _ = PORTAL_PAIR_CMD_CH.try_send(1);
+            let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nOK";
+            let _ = write_all(&mut socket, ok).await;
+        } else if req.starts_with(b"POST /api/pair/stop ") {
+            last_activity = Instant::now();
+            let _ = PORTAL_PAIR_CMD_CH.try_send(0);
+            let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nOK";
+            let _ = write_all(&mut socket, ok).await;
+        } else if req.starts_with(b"GET /api/pair/status ") {
+            let (active, rem, joined) = get_portal_pair_state();
+            if active {
+                last_activity = Instant::now();
+            }
+            let mut body_buf = [0u8; 64];
+            let mut body = heapless_str::<64>(&mut body_buf);
+            let _ = write!(body, "active={}\nremaining={}\nlast_joined={}\n", active as u8, rem, joined);
+            let blen = body.len;
+            let mut hdr_buf = [0u8; 160];
+            let mut hdr = heapless_str::<160>(&mut hdr_buf);
+            let _ = write!(
+                hdr,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                blen
+            );
+            let hlen = hdr.len;
+            if write_all(&mut socket, &hdr_buf[..hlen]).await.is_ok() {
+                let _ = write_all(&mut socket, &body_buf[..blen]).await;
+            }
         } else if req.starts_with(b"GET /api/scan ") {
             last_activity = Instant::now();
+            if get_portal_pair_state().0 {
+                let busy = b"HTTP/1.1 409 Conflict\r\nContent-Length: 14\r\nConnection: close\r\n\r\nPAIRING_ACTIVE";
+                let _ = write_all(&mut socket, busy).await;
+                let _ = socket.flush().await;
+                socket.close();
+                continue;
+            }
             let mut scan_buf = heapless::String::<1024>::new();
             if run_wifi_scan_lines(&mut scan_buf).await {
                 let mut hdr_buf = [0u8; 160];
@@ -139,6 +198,129 @@ where
             } else {
                 let err = b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 let _ = write_all(&mut socket, err).await;
+            }
+        } else if req.starts_with(b"GET /api/nodes ") || req.starts_with(b"GET /api/nodes?") {
+            last_activity = Instant::now();
+            let provisioned = cfg.node_id > 0 && cfg.node_id < 255;
+            let do_refresh = parse_query_eq(req, "refresh", "1");
+            if provisioned && do_refresh {
+                crate::prov::remote_query_nodes().await;
+                Timer::after(Duration::from_millis(280)).await;
+            }
+            let mut peers = [crate::prov::PeerSnapshot::EMPTY; crate::prov::MAX_PEERS];
+            let count = if provisioned {
+                crate::prov::snapshot_peers(cfg.node_id, &mut peers)
+            } else {
+                0
+            };
+            let mut w = SliceWriter::new(&mut resp_buf);
+            for p in peers[..count].iter() {
+                let nlen = (p.name_len as usize).min(p.name.len());
+                let name = core::str::from_utf8(&p.name[..nlen]).unwrap_or("");
+                let _ = writeln!(
+                    w,
+                    "{}|{}|{}|{:04x}|{}|{:02x}",
+                    p.node_id, name, p.has_info as u8, p.cfg_rev, p.age_sec, p.relay_mask
+                );
+            }
+            let blen = w.len;
+            send_plain_resp(&mut socket, "200 OK", &resp_buf[..blen]).await;
+        } else if req.starts_with(b"POST /api/remote/identify?") {
+            last_activity = Instant::now();
+            let secs = parse_query_u8(req, "secs").unwrap_or(5).clamp(1, 30);
+            if parse_query_eq(req, "node", "self") {
+                crate::trigger_led_identify(secs);
+                send_plain_resp(&mut socket, "200 OK", b"OK").await;
+            } else if let Some(target) = parse_query_u8(req, "node") {
+                if target == cfg.node_id {
+                    crate::trigger_led_identify(secs);
+                    send_plain_resp(&mut socket, "200 OK", b"OK").await;
+                } else if cfg.node_id == 0 || cfg.node_id >= 255 {
+                    send_plain_resp(&mut socket, "503 Service Unavailable", b"UNPROVISIONED").await;
+                } else if target == 0 || target == 255 {
+                    send_plain_resp(&mut socket, "400 Bad Request", b"BAD_NODE").await;
+                } else if crate::prov::remote_identify(target, secs).await {
+                    send_plain_resp(&mut socket, "200 OK", b"OK").await;
+                } else {
+                    send_plain_resp(&mut socket, "503 Service Unavailable", b"TX_FAIL").await;
+                }
+            } else {
+                send_plain_resp(&mut socket, "400 Bad Request", b"BAD_NODE").await;
+            }
+        } else if req.starts_with(b"GET /api/remote/config?") {
+            last_activity = Instant::now();
+            if cfg.node_id == 0 || cfg.node_id >= 255 {
+                send_plain_resp(&mut socket, "503 Service Unavailable", b"UNPROVISIONED").await;
+            } else if let Some(target) = parse_query_u8(req, "node") {
+                if target == 0 || target == 255 || target == cfg.node_id {
+                    send_plain_resp(&mut socket, "400 Bad Request", b"BAD_NODE").await;
+                } else {
+                    match crate::prov::remote_cfg_get(target).await {
+                        Ok((rev, blob)) => {
+                            let blen = serialize_remote_blob(target, rev, &blob, &mut resp_buf);
+                            last_activity = Instant::now();
+                            send_plain_resp(&mut socket, "200 OK", &resp_buf[..blen]).await;
+                        }
+                        Err(e) => {
+                            last_activity = Instant::now();
+                            send_plain_resp(&mut socket, "504 Gateway Timeout", e.as_bytes()).await;
+                        }
+                    }
+                }
+            } else {
+                send_plain_resp(&mut socket, "400 Bad Request", b"BAD_NODE").await;
+            }
+        } else if req.starts_with(b"POST /api/remote/save?") {
+            last_activity = Instant::now();
+            if cfg.node_id == 0 || cfg.node_id >= 255 {
+                send_plain_resp(&mut socket, "503 Service Unavailable", b"UNPROVISIONED").await;
+            } else if let (Some(target), Some(body)) = (parse_query_u8(req, "node"), req_body(req)) {
+                if target == 0 || target == 255 || target == cfg.node_id {
+                    send_plain_resp(&mut socket, "400 Bad Request", b"BAD_NODE").await;
+                } else {
+                    match parse_remote_save_body(target, body) {
+                        Err(code) => {
+                            let mut w = SliceWriter::new(&mut resp_buf);
+                            let _ = write!(w, "status=254\ncode={}\nrev=0000\ndetail=0\n", code);
+                            let blen = w.len;
+                            send_plain_resp(&mut socket, "400 Bad Request", &resp_buf[..blen]).await;
+                        }
+                        Ok((expected_rev, blob)) => {
+                            match crate::prov::remote_cfg_set(target, expected_rev, &blob).await {
+                                Ok((status, new_rev, detail)) => {
+                                    last_activity = Instant::now();
+                                    let http_status = match status {
+                                        crate::protocol::CFG_ACK_OK => "200 OK",
+                                        crate::protocol::CFG_ACK_REV_MISMATCH
+                                        | crate::protocol::CFG_ACK_BUSY => "409 Conflict",
+                                        crate::protocol::CFG_ACK_FLASH => "500 Internal Server Error",
+                                        _ => "400 Bad Request",
+                                    };
+                                    let mut w = SliceWriter::new(&mut resp_buf);
+                                    let _ = write!(
+                                        w,
+                                        "status={}\ncode={}\nrev={:04x}\ndetail={}\n",
+                                        status,
+                                        crate::prov::ack_code_name(status),
+                                        new_rev,
+                                        detail
+                                    );
+                                    let blen = w.len;
+                                    send_plain_resp(&mut socket, http_status, &resp_buf[..blen]).await;
+                                }
+                                Err(e) => {
+                                    last_activity = Instant::now();
+                                    let mut w = SliceWriter::new(&mut resp_buf);
+                                    let _ = write!(w, "status=255\ncode={}\nrev=0000\ndetail=0\n", e);
+                                    let blen = w.len;
+                                    send_plain_resp(&mut socket, "504 Gateway Timeout", &resp_buf[..blen]).await;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                send_plain_resp(&mut socket, "400 Bad Request", b"BAD_REQUEST").await;
             }
         } else if req.starts_with(b"GET /api/config ") {
             last_activity = Instant::now();
@@ -280,6 +462,8 @@ fn serialize_config(cfg: &PortalConfig, out: &mut [u8]) -> usize {
     let mut w = SliceWriter::new(out);
     let _ = writeln!(w, "net_id={}", cfg.net_id);
     let _ = writeln!(w, "node_id={}", cfg.node_id);
+    write_str_kv(&mut w, "device_name", &cfg.device_name[..(cfg.device_name_len as usize).min(cfg.device_name.len())]);
+    let _ = writeln!(w, "wifi_channel={}", cfg.wifi_channel);
     let _ = write!(w, "net_key=");
     for b in cfg.net_key {
         let _ = write!(w, "{:02x}", b);
@@ -323,6 +507,8 @@ fn apply_form_body(cfg: &mut PortalConfig, body: &[u8]) {
         match k {
             "net_id" => if let Ok(n) = v.parse() { cfg.net_id = n; },
             "node_id" => if let Ok(n) = v.parse() { cfg.node_id = n; },
+            "device_name" => copy_str_clean(v, &mut cfg.device_name, &mut cfg.device_name_len),
+            "wifi_channel" => if let Ok(n) = v.parse::<u8>() { if (1..=13).contains(&n) { cfg.wifi_channel = n; } },
             "net_key" if v.len() == 32 => {
                 for i in 0..16 {
                     if let Ok(byte) = u8::from_str_radix(&v[i * 2..i * 2 + 2], 16) {
@@ -375,6 +561,223 @@ fn apply_form_body(cfg: &mut PortalConfig, body: &[u8]) {
             _ => {}
         }
     }
+}
+
+fn copy_str_clean(src: &str, dst: &mut [u8], out_len: &mut u8) {
+    let mut tmp = [0u8; 32];
+    let mut n = 0usize;
+    let max_n = dst.len().min(tmp.len());
+    for ch in src.trim().chars() {
+        if ch == '\r' || ch == '\n' || ch == '\0' || ch == '|' {
+            continue;
+        }
+        let cl = ch.len_utf8();
+        if n + cl > max_n {
+            break;
+        }
+        ch.encode_utf8(&mut tmp[n..n + cl]);
+        n += cl;
+    }
+    dst[..n].copy_from_slice(&tmp[..n]);
+    *out_len = n as u8;
+}
+
+async fn send_plain_resp(socket: &mut TcpSocket<'_>, status: &str, body: &[u8]) {
+    let mut hdr_buf = [0u8; 160];
+    let mut hdr = SliceWriter::new(&mut hdr_buf);
+    let _ = write!(
+        hdr,
+        "HTTP/1.1 {}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        status,
+        body.len()
+    );
+    let hlen = hdr.len;
+    if write_all(socket, &hdr_buf[..hlen]).await.is_ok() {
+        let _ = write_all(socket, body).await;
+    }
+}
+
+fn req_body(req: &[u8]) -> Option<&[u8]> {
+    req.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| &req[i + 4..])
+}
+
+fn req_query_str(req: &[u8]) -> Option<&str> {
+    let line_end = req.windows(2).position(|w| w == b"\r\n").unwrap_or(req.len());
+    let line = core::str::from_utf8(&req[..line_end]).ok()?;
+    let target = line.split(' ').nth(1)?;
+    target.split_once('?').map(|(_, q)| q)
+}
+
+fn parse_query_eq(req: &[u8], key: &str, val: &str) -> bool {
+    let Some(q) = req_query_str(req) else { return false };
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key && v == val {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn parse_query_u8(req: &[u8], key: &str) -> Option<u8> {
+    let q = req_query_str(req)?;
+    for pair in q.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return v.parse::<u8>().ok();
+            }
+        }
+    }
+    None
+}
+
+fn serialize_remote_blob(
+    node_id: u8,
+    cfg_rev: u16,
+    blob: &[u8; crate::protocol::REMOTE_CFG_LEN],
+    out: &mut [u8],
+) -> usize {
+    let mut w = SliceWriter::new(out);
+    let can_relay = (blob[0] & crate::protocol::NODE_FLAG_CAN_RELAY) != 0;
+    let hb = u16::from_be_bytes([blob[1], blob[2]]);
+    let nlen = (blob[3] as usize).min(32);
+    let name = core::str::from_utf8(&blob[4..4 + nlen]).unwrap_or("");
+    let _ = writeln!(w, "node_id={}", node_id);
+    let _ = writeln!(w, "cfg_rev={:04x}", cfg_rev);
+    let _ = writeln!(w, "device_name={}", name);
+    let _ = writeln!(w, "can_relay={}", can_relay as u8);
+    let _ = writeln!(w, "heartbeat_sec={}", hb);
+    for i in 0..8 {
+        let off = 36 + i * 6;
+        let idx = i + 1;
+        let kind = blob[off] & 0x7F;
+        let active_low = (blob[off] & 0x80) != 0;
+        let _ = writeln!(w, "ep{}_type={}", idx, kind);
+        let _ = writeln!(w, "ep{}_pin={}", idx, blob[off + 1]);
+        let _ = writeln!(w, "ep{}_rx={}", idx, blob[off + 2]);
+        let _ = writeln!(w, "ep{}_led={}", idx, blob[off + 3]);
+        let _ = writeln!(w, "ep{}_inv={}", idx, active_low as u8);
+        let _ = writeln!(w, "ep{}_tnode={}", idx, blob[off + 4]);
+        let _ = writeln!(w, "ep{}_tep={}", idx, blob[off + 5]);
+    }
+    w.len
+}
+
+fn parse_remote_save_body(
+    target_node: u8,
+    body: &[u8],
+) -> Result<(u16, [u8; crate::protocol::REMOTE_CFG_LEN]), &'static str> {
+    let text = core::str::from_utf8(body).map_err(|_| "BAD_UTF8")?;
+    let mut expected_rev: Option<u16> = None;
+    let mut can_relay = true;
+    let mut heartbeat_sec: u16 = 30;
+    let mut name_buf = [0u8; 32];
+    let mut name_len: u8 = 0;
+    let mut eps = [PortalEndpoint {
+        kind: PortalEndpointKind::Unused,
+        gpio: 255,
+        rx_gpio: 255,
+        led_gpio: 255,
+        active_low: true,
+        target_node,
+        target_ep: 0,
+    }; 8];
+
+    for line in text.split('\n') {
+        let line = line.trim_end_matches('\r');
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match k {
+            "expected_rev" => {
+                let s = v.trim();
+                expected_rev = u16::from_str_radix(s, 16).ok();
+            }
+            "device_name" => copy_str_clean(v, &mut name_buf, &mut name_len),
+            "can_relay" => can_relay = v == "1",
+            "heartbeat_sec" => {
+                heartbeat_sec = v.parse::<u16>().map_err(|_| "BAD_HB")?;
+            }
+            _ if k.starts_with("ep") && k.len() >= 6 && k.as_bytes()[3] == b'_' => {
+                let d = k.as_bytes()[2];
+                if (b'1'..=b'8').contains(&d) {
+                    let idx = (d - b'1') as usize;
+                    if k.ends_with("_type") {
+                        let t = v.parse::<u8>().map_err(|_| "BAD_KIND")?;
+                        if t > 4 {
+                            return Err("BAD_KIND");
+                        }
+                        eps[idx].kind = PortalEndpointKind::from_u8(t);
+                    } else if k.ends_with("_pin") {
+                        if let Ok(p) = v.parse::<u8>() {
+                            eps[idx].gpio = p;
+                        }
+                    } else if k.ends_with("_rx") {
+                        if let Ok(p) = v.parse::<u8>() {
+                            eps[idx].rx_gpio = p;
+                        }
+                    } else if k.ends_with("_led") {
+                        if let Ok(p) = v.parse::<u8>() {
+                            eps[idx].led_gpio = p;
+                        }
+                    } else if k.ends_with("_inv") {
+                        eps[idx].active_low = v != "0";
+                    } else if k.ends_with("_tnode") {
+                        if let Ok(n) = v.parse::<u8>() {
+                            eps[idx].target_node = n;
+                        }
+                    } else if k.ends_with("_tep") {
+                        if let Ok(e) = v.parse::<u8>() {
+                            eps[idx].target_ep = e;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let rev = expected_rev.ok_or("BAD_REV")?;
+    let mut blob = [0u8; crate::protocol::REMOTE_CFG_LEN];
+    blob[0] = if can_relay {
+        crate::protocol::NODE_FLAG_CAN_RELAY
+    } else {
+        0
+    };
+    blob[1..3].copy_from_slice(&heartbeat_sec.to_be_bytes());
+    blob[3] = name_len;
+    blob[4..4 + name_len as usize].copy_from_slice(&name_buf[..name_len as usize]);
+
+    for (i, ep) in eps.iter().enumerate() {
+        let off = 36 + i * 6;
+        let t = ep.kind as u8;
+        if t == 0 {
+            blob[off] = 0x80;
+            blob[off + 1] = 255;
+            blob[off + 2] = 255;
+            blob[off + 3] = 255;
+            blob[off + 4] = target_node;
+            blob[off + 5] = 0;
+        } else {
+            let rx = if t == 3 { ep.rx_gpio } else { 255 };
+            let led = if t == 1 { ep.led_gpio } else { 255 };
+            let al = if t == 2 { ep.active_low } else { true };
+            let tnode = if t == 1 || t == 4 {
+                if ep.target_node == 0 { target_node } else { ep.target_node }
+            } else {
+                target_node
+            };
+            let tep = if t == 1 || t == 4 { ep.target_ep } else { 0 };
+            blob[off] = (t & 0x7F) | if al { 0x80 } else { 0 };
+            blob[off + 1] = ep.gpio;
+            blob[off + 2] = rx;
+            blob[off + 3] = led;
+            blob[off + 4] = tnode;
+            blob[off + 5] = tep;
+        }
+    }
+    Ok((rev, blob))
 }
 
 fn copy_str(src: &str, dst: &mut [u8], out_len: &mut u8) {
