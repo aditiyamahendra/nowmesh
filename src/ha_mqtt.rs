@@ -15,14 +15,113 @@ use crate::config::{EndpointProfile, NodeConfig, RestoreMode, MAX_ENDPOINTS};
 use crate::protocol::{Gesture, MeshFrame, Payload, DEFAULT_TTL};
 use crate::pzem::PowerReading;
 
-#[derive(Clone, Copy, Debug)]
+use crate::protocol::REMOTE_CFG_LEN;
+
+#[derive(Clone, Debug)]
 pub enum MqttEvent {
     State { ep: u8, on: bool },
     Button { ep: u8, gesture: Gesture },
     Power { ep: u8, reading: PowerReading },
+    ProvResp(heapless::String<384>),
+}
+
+#[derive(Clone)]
+pub enum MqttProvCmd {
+    Nodes { req_id: u16 },
+    Get { req_id: u16, target: u8 },
+    Identify { req_id: u16, target: u8, sec: u8 },
+    Set { req_id: u16, target: u8, expected_rev: u16, blob: [u8; REMOTE_CFG_LEN] },
+    Err { req_id: u16, cmd: &'static str, target: u8, err: &'static str },
 }
 
 pub static MQTT_EVENT_CH: Channel<CriticalSectionRawMutex, MqttEvent, 16> = Channel::new();
+pub static MQTT_PROV_CMD_CH: Channel<CriticalSectionRawMutex, MqttProvCmd, 2> = Channel::new();
+
+#[embassy_executor::task]
+pub async fn mqtt_prov_task(self_id: u8) {
+    loop {
+        let cmd = MQTT_PROV_CMD_CH.receive().await;
+        let mut out = heapless::String::<384>::new();
+        match cmd {
+            MqttProvCmd::Err { req_id, cmd, target, err } => {
+                let _ = write!(out, r#"{{"req_id":{},"cmd":"{}","target":{},"ok":false,"err":"{}"}}"#, req_id, cmd, target, err);
+            }
+            MqttProvCmd::Identify { req_id, target, sec } => {
+                let ok = if target == self_id {
+                    crate::trigger_led_identify(sec);
+                    true
+                } else {
+                    crate::prov::remote_identify(target, sec).await
+                };
+                if ok {
+                    let _ = write!(out, r#"{{"req_id":{},"cmd":"identify","target":{},"ok":true}}"#, req_id, target);
+                } else {
+                    let _ = write!(out, r#"{{"req_id":{},"cmd":"identify","target":{},"ok":false,"err":"TX_FAIL"}}"#, req_id, target);
+                }
+            }
+            MqttProvCmd::Nodes { req_id } => {
+                crate::prov::remote_query_nodes().await;
+                Timer::after(Duration::from_millis(280)).await;
+                let mut peers = [crate::prov::PeerSnapshot::EMPTY; crate::prov::MAX_PEERS];
+                let count = crate::prov::snapshot_peers(self_id, &mut peers);
+                let _ = write!(out, r#"{{"req_id":{},"cmd":"nodes","ok":true,"nodes":["#, req_id);
+                let mut written = 0usize;
+                let mut truncated = false;
+                for p in peers[..count].iter() {
+                    let nlen = (p.name_len as usize).min(p.name.len());
+                    let raw_name = core::str::from_utf8(&p.name[..nlen]).unwrap_or("");
+                    let mut item = heapless::String::<112>::new();
+                    let _ = write!(item, r#"{{"id":{},"name":""#, p.node_id);
+                    for ch in raw_name.chars() {
+                        if ch == '"' || ch == '\\' || ch.is_control() { continue; }
+                        let _ = item.push(ch);
+                    }
+                    let _ = write!(
+                        item,
+                        r#"","info":{},"rev":{},"relay_mask":"{:02x}","age_s":{}}}"#,
+                        p.has_info, p.cfg_rev, p.relay_mask, p.age_sec
+                    );
+                    let sep = usize::from(written > 0);
+                    // Reserve 19 bytes for `],"truncated":true}` so JSON always closes cleanly.
+                    if out.len() + sep + item.len() + 19 > out.capacity() {
+                        truncated = true;
+                        break;
+                    }
+                    if sep == 1 { let _ = out.push(','); }
+                    let _ = out.push_str(item.as_str());
+                    written += 1;
+                }
+                let _ = out.push_str(if truncated { r#"],"truncated":true}"# } else { "]}" });
+            }
+            MqttProvCmd::Get { req_id, target } => {
+                match crate::prov::remote_cfg_get(target).await {
+                    Ok((rev, blob)) => {
+                        let mask = crate::prov::blob_relay_mask(&blob);
+                        let _ = write!(out, r#"{{"req_id":{},"cmd":"get","target":{},"ok":true,"rev":{},"relay_mask":"{:02x}","blob_hex":""#, req_id, target, rev, mask);
+                        for b in blob.iter() { let _ = write!(out, "{:02x}", b); }
+                        let _ = write!(out, r#""}}"#);
+                    }
+                    Err(e) => {
+                        let _ = write!(out, r#"{{"req_id":{},"cmd":"get","target":{},"ok":false,"err":"{}"}}"#, req_id, target, e);
+                    }
+                }
+            }
+            MqttProvCmd::Set { req_id, target, expected_rev, blob } => {
+                match crate::prov::remote_cfg_set(target, expected_rev, &blob).await {
+                    Ok((status, new_rev, detail)) => {
+                        let ok = status == crate::protocol::CFG_ACK_OK;
+                        let name = crate::prov::ack_code_name(status);
+                        let _ = write!(out, r#"{{"req_id":{},"cmd":"set","target":{},"ok":{},"ack":{},"err":"{}","rev":{},"detail":{}}}"#, req_id, target, ok, status, name, new_rev, detail);
+                    }
+                    Err(e) => {
+                        let _ = write!(out, r#"{{"req_id":{},"cmd":"set","target":{},"ok":false,"err":"{}"}}"#, req_id, target, e);
+                    }
+                }
+            }
+        }
+        let _ = MQTT_EVENT_CH.try_send(MqttEvent::ProvResp(out));
+    }
+}
 
 #[embassy_executor::task]
 pub async fn net_task(mut runner: Runner<'static, WifiDevice<'static>>) {
@@ -74,10 +173,10 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
     let mut rx_buf = [0u8; 1024];
     let mut tx_buf = [0u8; 1024];
     let mut socket = TcpSocket::new(stack, &mut rx_buf, &mut tx_buf);
-    socket.set_timeout(Some(Duration::from_secs(15)));
+    socket.set_timeout(Some(Duration::from_secs(30)));
     socket.connect(IpEndpoint::new(broker_ip, cfg.mqtt_port)).await.map_err(|_| ())?;
 
-    let mut pkt = [0u8; 640];
+    let mut pkt = [0u8; 768];
     let conn_len = build_connect(&mut pkt, cfg)?;
     socket.write_all(&pkt[..conn_len]).await.map_err(|_| ())?;
     socket.flush().await.map_err(|_| ())?;
@@ -139,7 +238,6 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
     }
 
     topic.clear();
-    topic.clear();
     payload.clear();
     let _ = write!(topic, "homeassistant/button/nowmesh_{}_{}_permit_join/config", cfg.net_id, cfg.node_id);
     let _ = write!(
@@ -153,8 +251,11 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
     topic.clear();
     let _ = write!(topic, "nowmesh/{}/{}/+/set", cfg.net_id, cfg.node_id);
     mqtt_subscribe(&mut socket, &mut pkt, 1, topic.as_str()).await?;
+    topic.clear();
+    let _ = write!(topic, "nowmesh/{}/{}/prov/+", cfg.net_id, cfg.node_id);
+    mqtt_subscribe(&mut socket, &mut pkt, 2, topic.as_str()).await?;
 
-    let mut read_buf = [0u8; 256];
+    let mut read_buf = [0u8; 512];
     loop {
         match select(select(socket.read(&mut read_buf), MQTT_EVENT_CH.receive()), Timer::after(Duration::from_secs(20))).await {
             Either::First(Either::First(res)) => {
@@ -194,6 +295,11 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
                     );
                     mqtt_publish(&mut socket, &mut pkt, topic.as_str(), payload.as_bytes(), true).await?;
                 }
+                MqttEvent::ProvResp(resp) => {
+                    topic.clear();
+                    let _ = write!(topic, "nowmesh/{}/{}/prov/resp", cfg.net_id, cfg.node_id);
+                    mqtt_publish(&mut socket, &mut pkt, topic.as_str(), resp.as_bytes(), false).await?;
+                }
             },
             Either::Second(_) => {
                 socket.write_all(&[0xC0, 0x00]).await.map_err(|_| ())?;
@@ -205,7 +311,7 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
 
 async fn publish_power_discovery(
     socket: &mut TcpSocket<'_>,
-    pkt: &mut [u8; 640],
+    pkt: &mut [u8; 768],
     topic: &mut heapless::String<96>,
     payload: &mut heapless::String<448>,
     cfg: &NodeConfig,
@@ -266,6 +372,15 @@ fn handle_broker_packet(buf: &[u8], cfg: &NodeConfig) {
 
     let mut prefix = heapless::String::<40>::new();
     let _ = write!(prefix, "nowmesh/{}/{}/ep", cfg.net_id, cfg.node_id);
+    let mut prov_prefix = heapless::String::<40>::new();
+    let _ = write!(prov_prefix, "nowmesh/{}/{}/prov/", cfg.net_id, cfg.node_id);
+    if let Some(sub) = topic.strip_prefix(prov_prefix.as_str()) {
+        if let Ok(text) = core::str::from_utf8(msg) {
+            handle_prov_msg(sub, text);
+        }
+        return;
+    }
+
     let mut pj_topic = heapless::String::<64>::new();
     let _ = write!(pj_topic, "nowmesh/{}/{}/permit_join/set", cfg.net_id, cfg.node_id);
     if topic == pj_topic.as_str() {
@@ -317,7 +432,7 @@ fn put_str(buf: &mut [u8], pos: &mut usize, s: &[u8]) -> Result<(), ()> {
     Ok(())
 }
 
-fn build_connect(pkt: &mut [u8; 640], cfg: &NodeConfig) -> Result<usize, ()> {
+fn build_connect(pkt: &mut [u8; 768], cfg: &NodeConfig) -> Result<usize, ()> {
     let (mut body, mut pos) = ([0u8; 512], 0);
     put_str(&mut body, &mut pos, b"MQTT")?;
     body[pos] = 0x04;
@@ -342,7 +457,7 @@ fn build_connect(pkt: &mut [u8; 640], cfg: &NodeConfig) -> Result<usize, ()> {
     Ok(hdr + pos)
 }
 
-async fn mqtt_publish(socket: &mut TcpSocket<'_>, pkt: &mut [u8; 640], topic: &str, payload: &[u8], retain: bool) -> Result<(), ()> {
+async fn mqtt_publish(socket: &mut TcpSocket<'_>, pkt: &mut [u8; 768], topic: &str, payload: &[u8], retain: bool) -> Result<(), ()> {
     let rem_len = 2 + topic.len() + payload.len();
     pkt[0] = 0x30 | (retain as u8);
     let mut pos = 1 + encode_rem_len(rem_len, &mut pkt[1..5]);
@@ -357,7 +472,7 @@ async fn mqtt_publish(socket: &mut TcpSocket<'_>, pkt: &mut [u8; 640], topic: &s
     socket.flush().await.map_err(|_| ())
 }
 
-async fn mqtt_subscribe(socket: &mut TcpSocket<'_>, pkt: &mut [u8; 640], pkt_id: u16, topic: &str) -> Result<(), ()> {
+async fn mqtt_subscribe(socket: &mut TcpSocket<'_>, pkt: &mut [u8; 768], pkt_id: u16, topic: &str) -> Result<(), ()> {
     let rem_len = 5 + topic.len();
     pkt[0] = 0x82;
     let mut pos = 1 + encode_rem_len(rem_len, &mut pkt[1..5]);
@@ -371,3 +486,65 @@ async fn mqtt_subscribe(socket: &mut TcpSocket<'_>, pkt: &mut [u8; 640], pkt_id:
     socket.write_all(&pkt[..pos + 1]).await.map_err(|_| ())?;
     socket.flush().await.map_err(|_| ())
 }
+fn json_u16(s: &str, key: &str) -> Option<u16> {
+    let (_, rest) = s.split_once(key)?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    rest[..end].parse::<u16>().ok()
+}
+
+fn json_str<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    let (_, rest) = s.split_once(key)?;
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn decode_hex_blob(hex: &str, out: &mut [u8; REMOTE_CFG_LEN]) -> bool {
+    let b = hex.as_bytes();
+    if b.len() != REMOTE_CFG_LEN * 2 { return false; }
+    let nib = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    for i in 0..REMOTE_CFG_LEN {
+        let (Some(hi), Some(lo)) = (nib(b[i * 2]), nib(b[i * 2 + 1])) else { return false; };
+        out[i] = (hi << 4) | lo;
+    }
+    true
+}
+
+fn handle_prov_msg(sub: &str, text: &str) {
+    let req_id = json_u16(text, r#""req_id""#).unwrap_or(0);
+    if sub == "nodes" {
+        let _ = MQTT_PROV_CMD_CH.try_send(MqttProvCmd::Nodes { req_id });
+        return;
+    }
+    let target = json_u16(text, r#""target""#).unwrap_or(0) as u8;
+    if target == 0 || target == 255 {
+        let cmd_name = match sub { "get" => "get", "set" => "set", "identify" => "identify", _ => return };
+        let _ = MQTT_PROV_CMD_CH.try_send(MqttProvCmd::Err { req_id, cmd: cmd_name, target, err: "BAD_TARGET" });
+        return;
+    }
+    let cmd = match sub {
+        "get" => MqttProvCmd::Get { req_id, target },
+        "identify" => MqttProvCmd::Identify {
+            req_id,
+            target,
+            sec: json_u16(text, r#""sec""#).unwrap_or(5).clamp(1, 30) as u8,
+        },
+        "set" => {
+            let expected_rev = json_u16(text, r#""expected_rev""#).unwrap_or(0);
+            let mut blob = [0u8; REMOTE_CFG_LEN];
+            match json_str(text, r#""blob_hex""#).filter(|h| decode_hex_blob(h, &mut blob)) {
+                Some(_) => MqttProvCmd::Set { req_id, target, expected_rev, blob },
+                None => MqttProvCmd::Err { req_id, cmd: "set", target, err: "BAD_BLOB" },
+            }
+        }
+        _ => return,
+    };
+    let _ = MQTT_PROV_CMD_CH.try_send(cmd);
+}
+

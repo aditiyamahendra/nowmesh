@@ -47,7 +47,7 @@ use log::info;
 use crate::bridge::UdpBridge;
 use crate::config::{NodeConfig, CONFIG_PARTITION_OFFSET};
 use crate::endpoints::{build_endpoints, EndpointEngine, OutboundCommand};
-use crate::ha_mqtt::{ha_mqtt_task, net_task, MqttEvent, MQTT_EVENT_CH};
+use crate::ha_mqtt::{ha_mqtt_task, mqtt_prov_task, net_task, MqttEvent, MQTT_EVENT_CH};
 use crate::mesh::{MeshRouter, RouteAction};
 use crate::portal::run_portal;
 use crate::portal_trigger::{SwitchTrigger, POWER_CYCLE_CLEAR_DELAY, POWER_CYCLE_TARGET};
@@ -461,6 +461,9 @@ async fn main(spawner: Spawner) {
     spawner
         .spawn(ha_mqtt_task(wifi_ctrl, stack, cfg.clone()))
         .expect("mqtt");
+    spawner
+        .spawn(mqtt_prov_task(cfg.node_id))
+        .expect("mqtt_prov");
 
     if bridge_enabled {
         spawner

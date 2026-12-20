@@ -150,7 +150,7 @@ pub fn touch_peer(node_id: u8) {
     });
 }
 
-fn blob_relay_mask(blob: &[u8; REMOTE_CFG_LEN]) -> u8 {
+pub fn blob_relay_mask(blob: &[u8; REMOTE_CFG_LEN]) -> u8 {
     let mut mask = 0u8;
     for i in 0..8 {
         if (blob[36 + i * 6] & 0x7F) == crate::portal::PortalEndpointKind::BinaryOutput as u8 {
@@ -315,7 +315,6 @@ pub async fn remote_cfg_set(
             }
             Timer::after(Duration::from_millis(CHUNK_PACE_MS)).await;
         }
-        send_mask = 0;
 
         if !crate::send_prov_frame(
             target_node,
