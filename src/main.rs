@@ -15,6 +15,7 @@ mod portal_trigger;
 mod protocol;
 mod prov;
 mod pzem;
+mod relay_state;
 
 use core::fmt::Write as _;
 use core::net::Ipv4Addr;
@@ -57,6 +58,7 @@ use crate::pairing::{
     JOIN_PROBE_WAIT, JOIN_WINDOW_DURATION,
 };
 use crate::protocol::{MeshFrame, Payload, MAX_FRAME_LEN};
+use crate::relay_state::RelayStateJournal;
 
 esp_app_desc!();
 
@@ -426,7 +428,12 @@ async fn main(spawner: Spawner) {
         Some(peripherals.GPIO21.into()),
     ];
 
-    let mut engine = build_endpoints(&cfg, pins, Some(peripherals.UART1));
+    let relay_journal = RelayStateJournal::load(&mut flash);
+    let saved_relay_mask = relay_journal.last_mask();
+    if cfg.restore_last_mask() != 0 {
+        info!("Loaded relay state mask=0x{:02x}", saved_relay_mask);
+    }
+    let mut engine = build_endpoints(&cfg, pins, Some(peripherals.UART1), saved_relay_mask);
     if let Some(pm_runner) = engine.power_meter.take() {
         spawner
             .spawn(crate::endpoints::power_meter::power_meter_task(pm_runner))
@@ -445,7 +452,14 @@ async fn main(spawner: Spawner) {
 
     crate::prov::seed_req_id(rng.random() as u16);
     spawner
-        .spawn(portal_guard_task(boot_btn, flash, clear_cycle_pending, cfg.clone(), rng))
+        .spawn(portal_guard_task(
+            boot_btn,
+            flash,
+            relay_journal,
+            clear_cycle_pending,
+            cfg.clone(),
+            rng,
+        ))
         .expect("portal_guard");
     spawner
         .spawn(mesh_rx_task(receiver, net_key, cfg.node_id, rng, bridge_enabled))
@@ -481,18 +495,51 @@ async fn main(spawner: Spawner) {
 async fn portal_guard_task(
     boot_btn: Input<'static>,
     mut flash: FlashStorage<'static>,
+    mut relay_journal: RelayStateJournal,
     mut clear_cycle_pending: bool,
     mut cfg: NodeConfig,
     rng: Rng,
 ) {
+    const RELAY_STATE_SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
     let booted_at = Instant::now();
     let mut boot_trigger = SwitchTrigger::new(true, true, boot_btn.is_high());
     let mut press_at: Option<Instant> = None;
+    let mut state_dirty_since: Option<Instant> = None;
+    let mut pending_relay_mask = relay_journal.last_mask();
     let init_delay = 1500 + (((cfg.node_id as u64) * 40) % 400);
     let mut prov = crate::prov::ProvResponder::new(init_delay);
 
     loop {
         prov.tick(&mut cfg, Some(&mut flash), rng.random() as u64, true).await;
+        let restore_mask = cfg.restore_last_mask();
+        if restore_mask != 0 {
+            let desired = crate::ha_mqtt::relay_state_mask() & restore_mask;
+            if desired != relay_journal.last_mask() {
+                match state_dirty_since {
+                    Some(since) if desired == pending_relay_mask => {
+                        if since.elapsed() >= RELAY_STATE_SAVE_DEBOUNCE {
+                            match relay_journal.save(&mut flash, desired) {
+                                Ok(true) => {
+                                    info!("Saved relay state mask=0x{:02x}", desired);
+                                    state_dirty_since = None;
+                                }
+                                Ok(false) => state_dirty_since = None,
+                                Err(()) => {
+                                    log::warn!("Failed saving relay state mask=0x{:02x}", desired);
+                                    state_dirty_since = Some(Instant::now());
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        pending_relay_mask = desired;
+                        state_dirty_since = Some(Instant::now());
+                    }
+                }
+            } else {
+                state_dirty_since = None;
+            }
+        }
         if clear_cycle_pending && booted_at.elapsed() >= POWER_CYCLE_CLEAR_DELAY {
             PortalState::EMPTY.save(&mut flash);
             clear_cycle_pending = false;
@@ -523,6 +570,10 @@ async fn portal_guard_task(
                 info!("Portal requested by switch/command -> scheduling Captive Portal reboot");
             }
 
+            if restore_mask != 0 {
+                let desired = crate::ha_mqtt::relay_state_mask() & restore_mask;
+                let _ = relay_journal.save(&mut flash, desired);
+            }
             PortalState {
                 force_portal: true,
                 boot_cycle_count: 0,
@@ -553,6 +604,8 @@ async fn mesh_rx_task(
     rng: Rng,
     bridge_enabled: bool,
 ) {
+    let mut last_conflict_log: Option<Instant> = None;
+
     loop {
         let packet = receiver.receive_async().await;
         let data = packet.data();
@@ -564,13 +617,32 @@ async fn mesh_rx_task(
             continue;
         };
 
-        let action = {
+        let (action, conflict) = {
             let mut guard = ROUTER.lock().await;
             match guard.as_mut() {
-                Some(router) => router.process_incoming(frame),
-                None => RouteAction::Drop,
+                Some(router) => (
+                    router.process_incoming(frame),
+                    router.detect_id_conflict(&frame),
+                ),
+                None => (RouteAction::Drop, None),
             }
         };
+        if let Some((local_epoch, local_tx_seq)) = conflict {
+            if last_conflict_log
+                .map(|t| t.elapsed() >= Duration::from_secs(5))
+                .unwrap_or(true)
+            {
+                last_conflict_log = Some(Instant::now());
+                log::warn!(
+                    "NODE ID CONFLICT: rx origin_id={} epoch={} seq={} (local epoch={} tx_seq={})",
+                    frame.origin_id,
+                    frame.epoch,
+                    frame.seq_num,
+                    local_epoch,
+                    local_tx_seq
+                );
+            }
+        }
 
         if !matches!(action, RouteAction::Drop)
             && frame.origin_id != my_node_id
@@ -650,13 +722,22 @@ async fn mesh_rx_task(
 #[embassy_executor::task]
 async fn mesh_tx_task(mut sender: EspNowSender<'static>, net_key: [u8; 16]) {
     let mut buf = [0u8; MAX_FRAME_LEN];
+    let mut last_tx_err_log: Option<Instant> = None;
 
     loop {
         match select(MESH_TX_CH.receive(), PAIR_TX_CH.receive()).await {
             Either::First(frame) => {
                 let len = frame.encode(&net_key, &mut buf);
                 for burst in 0..3 {
-                    let _ = sender.send_async(&BROADCAST_ADDRESS, &buf[..len]).await;
+                    if let Err(e) = sender.send_async(&BROADCAST_ADDRESS, &buf[..len]).await {
+                        if last_tx_err_log
+                            .map(|t| t.elapsed() >= Duration::from_secs(5))
+                            .unwrap_or(true)
+                        {
+                            last_tx_err_log = Some(Instant::now());
+                            log::warn!("ESP-NOW mesh TX err (len={}): {:?}", len, e);
+                        }
+                    }
                     if burst < 2 {
                         Timer::after(Duration::from_millis(2)).await;
                     }
@@ -831,11 +912,8 @@ async fn flush_outbound(cmds: &mut Vec<OutboundCommand, 16>) {
 
     for cmd in cmds.iter() {
         match cmd.payload {
-            Payload::StateReport { on, .. } => {
-                let _ = MQTT_EVENT_CH.try_send(MqttEvent::State {
-                    ep: cmd.src_ep,
-                    on,
-                });
+            Payload::StateReport { .. } => {
+                let _ = MQTT_EVENT_CH.try_send(MqttEvent::State { ep: cmd.src_ep });
             }
             Payload::ButtonEvent(gesture) => {
                 let _ = MQTT_EVENT_CH.try_send(MqttEvent::Button {
@@ -1077,27 +1155,40 @@ async fn pairing_sponsor_task(wifi_channel: u8, net_key: [u8; 16], rng: Rng) {
                         let Some(id) = candidate else { break };
 
                         while ID_BUSY_CH.try_receive().is_ok() {}
-                        let probe_frame = {
-                            let mut guard = ROUTER.lock().await;
-                            guard
-                                .as_mut()
-                                .map(|r| r.build_frame(0, id, 0, Payload::IdProbe))
-                        };
-                        if let Some(pf) = probe_frame {
-                            let _ = MESH_TX_CH.try_send(pf);
-                        }
-
-                        let probe_end = Instant::now() + JOIN_PROBE_WAIT;
                         let mut busy = false;
-                        while Instant::now() < probe_end {
-                            let wait = probe_end.saturating_duration_since(Instant::now());
-                            match with_timeout(wait, ID_BUSY_CH.receive()).await {
-                                Ok(busy_id) if busy_id == id => {
-                                    busy = true;
-                                    break;
+                        for round in 0..3u8 {
+                            let probe_frame = {
+                                let mut guard = ROUTER.lock().await;
+                                guard
+                                    .as_mut()
+                                    .map(|r| r.build_frame(0, id, 0, Payload::IdProbe))
+                            };
+                            if let Some(pf) = probe_frame {
+                                let _ = MESH_TX_CH.try_send(pf);
+                            }
+
+                            let probe_end = Instant::now() + JOIN_PROBE_WAIT;
+                            while Instant::now() < probe_end {
+                                let wait = probe_end.saturating_duration_since(Instant::now());
+                                match with_timeout(wait, ID_BUSY_CH.receive()).await {
+                                    Ok(busy_id) if busy_id == id => {
+                                        busy = true;
+                                        break;
+                                    }
+                                    Ok(_) => {}
+                                    Err(_) => break,
                                 }
-                                Ok(_) => {}
-                                Err(_) => break,
+                            }
+                            if busy {
+                                info!(
+                                    "Join probe: node_id={} busy (round {}/3), trying another ID",
+                                    id,
+                                    round + 1
+                                );
+                                break;
+                            }
+                            if round < 2 {
+                                Timer::after(Duration::from_millis(20)).await;
                             }
                         }
 

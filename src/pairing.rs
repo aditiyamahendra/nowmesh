@@ -21,8 +21,8 @@ pub const CRED_LEN: usize = 20;
 pub const MAX_PAIR_FRAME_LEN: usize = 80;
 
 pub const JOIN_WINDOW_DURATION: Duration = Duration::from_secs(60);
-pub const JOIN_PROBE_WAIT: Duration = Duration::from_millis(350);
-pub const JOIN_CLIENT_DWELL: Duration = Duration::from_millis(1800);
+pub const JOIN_PROBE_WAIT: Duration = Duration::from_millis(180);
+pub const JOIN_CLIENT_DWELL: Duration = Duration::from_millis(2800);
 
 #[derive(Clone, Copy, Debug)]
 pub struct PairPacket {

@@ -1,3 +1,4 @@
+use core::cell::Cell;
 use core::fmt::Write;
 use core::net::Ipv4Addr;
 use embassy_futures::select::{select, Either};
@@ -5,13 +6,14 @@ use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpAddress, IpEndpoint, Runner, Stack};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Timer};
 use embedded_io_async::Write as AsyncWrite;
 use esp_radio::wifi::{WifiController, WifiDevice, WifiEvent};
 use log::{info, warn};
 
-use crate::config::{EndpointProfile, NodeConfig, RestoreMode, MAX_ENDPOINTS};
+use crate::config::{EndpointProfile, NodeConfig, MAX_ENDPOINTS};
 use crate::protocol::{Gesture, MeshFrame, Payload, DEFAULT_TTL};
 use crate::pzem::PowerReading;
 
@@ -19,7 +21,7 @@ use crate::protocol::REMOTE_CFG_LEN;
 
 #[derive(Clone, Debug)]
 pub enum MqttEvent {
-    State { ep: u8, on: bool },
+    State { ep: u8 },
     Button { ep: u8, gesture: Gesture },
     Power { ep: u8, reading: PowerReading },
     ProvResp(heapless::String<384>),
@@ -36,6 +38,31 @@ pub enum MqttProvCmd {
 
 pub static MQTT_EVENT_CH: Channel<CriticalSectionRawMutex, MqttEvent, 16> = Channel::new();
 pub static MQTT_PROV_CMD_CH: Channel<CriticalSectionRawMutex, MqttProvCmd, 2> = Channel::new();
+static RELAY_STATE_MASK: BlockingMutex<CriticalSectionRawMutex, Cell<u8>> =
+    BlockingMutex::new(Cell::new(0));
+
+pub fn set_relay_state(ep: u8, on: bool) {
+    if ep == 0 || (ep as usize) > MAX_ENDPOINTS {
+        return;
+    }
+    let bit = 1u8 << (ep - 1);
+    RELAY_STATE_MASK.lock(|cell| {
+        let cur = cell.get();
+        cell.set(if on { cur | bit } else { cur & !bit });
+    });
+}
+
+pub fn relay_state_mask() -> u8 {
+    RELAY_STATE_MASK.lock(|cell| cell.get())
+}
+
+fn relay_state(ep: u8) -> bool {
+    if ep == 0 || (ep as usize) > MAX_ENDPOINTS {
+        return false;
+    }
+    let bit = 1u8 << (ep - 1);
+    RELAY_STATE_MASK.lock(|cell| (cell.get() & bit) != 0)
+}
 
 #[embassy_executor::task]
 pub async fn mqtt_prov_task(self_id: u8) {
@@ -196,7 +223,7 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
         let ep = (idx + 1) as u8;
         match ep_prof {
             EndpointProfile::Unused => {}
-            EndpointProfile::BinaryOutput { restore_mode, .. } => {
+            EndpointProfile::BinaryOutput { .. } => {
                 topic.clear();
                 payload.clear();
                 let _ = write!(topic, "homeassistant/light/nowmesh_{}_{}_ep{}/config", cfg.net_id, cfg.node_id, ep);
@@ -213,7 +240,7 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
                 mqtt_publish(&mut socket, &mut pkt, topic.as_str(), payload.as_bytes(), true).await?;
                 topic.clear();
                 let _ = write!(topic, "nowmesh/{}/{}/ep{}/state", cfg.net_id, cfg.node_id, ep);
-                let init = if matches!(restore_mode, RestoreMode::AlwaysOn) { b"ON".as_slice() } else { b"OFF".as_slice() };
+                let init = if relay_state(ep) { b"ON".as_slice() } else { b"OFF".as_slice() };
                 mqtt_publish(&mut socket, &mut pkt, topic.as_str(), init, true).await?;
             }
             EndpointProfile::MomentaryInput { .. } | EndpointProfile::RockerInput { .. } => {
@@ -264,10 +291,11 @@ async fn mqtt_session(stack: Stack<'static>, cfg: &NodeConfig) -> Result<(), ()>
                 handle_broker_packet(&read_buf[..n], cfg);
             }
             Either::First(Either::Second(ev)) => match ev {
-                MqttEvent::State { ep, on } => {
+                MqttEvent::State { ep } => {
                     topic.clear();
                     let _ = write!(topic, "nowmesh/{}/{}/ep{}/state", cfg.net_id, cfg.node_id, ep);
-                    mqtt_publish(&mut socket, &mut pkt, topic.as_str(), if on { b"ON" } else { b"OFF" }, true).await?;
+                    // Read live mask so lagged/dropped channel events can't overwrite retained state.
+                    mqtt_publish(&mut socket, &mut pkt, topic.as_str(), if relay_state(ep) { b"ON" } else { b"OFF" }, true).await?;
                 }
                 MqttEvent::Button { ep, gesture } => {
                     topic.clear();

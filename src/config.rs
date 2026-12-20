@@ -45,6 +45,24 @@ pub enum RestoreMode {
     RestoreLast,
 }
 
+impl RestoreMode {
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::AlwaysOn,
+            2 => Self::RestoreLast,
+            _ => Self::AlwaysOff,
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::AlwaysOff => 0,
+            Self::AlwaysOn => 1,
+            Self::RestoreLast => 2,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EndpointProfile {
     Unused,
@@ -238,6 +256,7 @@ impl NodeConfig {
                 rx_gpio: 255,
                 led_gpio: 255,
                 active_low: true,
+                restore_mode: 0,
                 target_node: self.node_id,
                 target_ep: 0,
             }; 8],
@@ -258,6 +277,7 @@ impl NodeConfig {
                     rx_gpio: 255,
                     led_gpio: 255,
                     active_low: true,
+                    restore_mode: 0,
                     target_node: self.node_id,
                     target_ep: 0,
                 },
@@ -273,12 +293,14 @@ impl NodeConfig {
                     rx_gpio: 255,
                     led_gpio,
                     active_low: true,
+                    restore_mode: 0,
                     target_node,
                     target_ep,
                 },
                 EndpointProfile::BinaryOutput {
                     relay_gpio,
                     active_low,
+                    restore_mode,
                     ..
                 } => PortalEndpoint {
                     kind: PortalEndpointKind::BinaryOutput,
@@ -286,6 +308,7 @@ impl NodeConfig {
                     rx_gpio: 255,
                     led_gpio: 255,
                     active_low,
+                    restore_mode: restore_mode.to_u8(),
                     target_node: self.node_id,
                     target_ep: 0,
                 },
@@ -297,6 +320,7 @@ impl NodeConfig {
                     rx_gpio,
                     led_gpio: 255,
                     active_low: true,
+                    restore_mode: 0,
                     target_node: self.node_id,
                     target_ep: 0,
                 },
@@ -310,6 +334,7 @@ impl NodeConfig {
                     rx_gpio: 255,
                     led_gpio: 255,
                     active_low: true,
+                    restore_mode: 0,
                     target_node,
                     target_ep,
                 },
@@ -370,20 +395,18 @@ impl NodeConfig {
                     },
                 },
                 PortalEndpointKind::BinaryOutput => match self.endpoints[i] {
-                    EndpointProfile::BinaryOutput {
-                        restore_mode,
-                        pulse_ms,
-                        ..
-                    } => EndpointProfile::BinaryOutput {
-                        relay_gpio: pin,
-                        active_low: pep.active_low,
-                        restore_mode,
-                        pulse_ms,
-                    },
+                    EndpointProfile::BinaryOutput { pulse_ms, .. } => {
+                        EndpointProfile::BinaryOutput {
+                            relay_gpio: pin,
+                            active_low: pep.active_low,
+                            restore_mode: RestoreMode::from_u8(pep.restore_mode),
+                            pulse_ms,
+                        }
+                    }
                     _ => EndpointProfile::BinaryOutput {
                         relay_gpio: pin,
                         active_low: pep.active_low,
-                        restore_mode: RestoreMode::AlwaysOff,
+                        restore_mode: RestoreMode::from_u8(pep.restore_mode),
                         pulse_ms: 0,
                     },
                 },
@@ -423,7 +446,8 @@ impl NodeConfig {
         for (i, ep) in p.endpoints.iter().enumerate() {
             let off = 36 + i * 6;
             let k = ep.kind as u8;
-            out[off] = (k & 0x7F) | if ep.active_low { 0x80 } else { 0 };
+            let rst = if k == 2 { ep.restore_mode & 0x03 } else { 0 };
+            out[off] = (k & 0x07) | (rst << 3) | if ep.active_low { 0x80 } else { 0 };
             out[off + 1] = ep.gpio;
             out[off + 2] = ep.rx_gpio;
             out[off + 3] = ep.led_gpio;
@@ -441,6 +465,24 @@ impl NodeConfig {
         let mut mask = 0u8;
         for (i, ep) in self.endpoints.iter().enumerate().take(8) {
             if matches!(ep, EndpointProfile::BinaryOutput { .. }) {
+                mask |= 1u8 << i;
+            }
+        }
+        mask
+    }
+
+    /// Bitmask of non-pulsed `BinaryOutput` endpoints configured with `RestoreLast`.
+    pub fn restore_last_mask(&self) -> u8 {
+        let mut mask = 0u8;
+        for (i, ep) in self.endpoints.iter().enumerate().take(8) {
+            if matches!(
+                ep,
+                EndpointProfile::BinaryOutput {
+                    restore_mode: RestoreMode::RestoreLast,
+                    pulse_ms: 0,
+                    ..
+                }
+            ) {
                 mask |= 1u8 << i;
             }
         }
@@ -490,9 +532,10 @@ impl NodeConfig {
         for i in 0..MAX_ENDPOINTS {
             let ep_num = (i + 1) as u8;
             let off = 36 + i * 6;
-            let raw_kind = blob[off] & 0x7F;
+            let raw_kind = blob[off] & 0x07;
+            let raw_rst = (blob[off] >> 3) & 0x03;
             let active_low = (blob[off] & 0x80) != 0;
-            if raw_kind > 4 {
+            if raw_kind > 4 || (blob[off] & 0x60) != 0 || raw_rst > 2 {
                 return Err((CFG_ACK_BAD_KIND, ep_num));
             }
             let kind = PortalEndpointKind::from_u8(raw_kind);
@@ -509,6 +552,7 @@ impl NodeConfig {
                     rx_gpio: 255,
                     led_gpio: 255,
                     active_low: true,
+                    restore_mode: 0,
                     target_node: self.node_id,
                     target_ep: 0,
                 };
@@ -560,12 +604,14 @@ impl NodeConfig {
             }
 
             let al = if raw_kind == 2 { active_low } else { true };
+            let restore_mode = if raw_kind == 2 { raw_rst } else { 0 };
             portal_copy.endpoints[i] = PortalEndpoint {
                 kind,
                 gpio,
                 rx_gpio,
                 led_gpio,
                 active_low: al,
+                restore_mode,
                 target_node,
                 target_ep,
             };

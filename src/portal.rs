@@ -52,6 +52,7 @@ pub struct PortalEndpoint {
     pub rx_gpio: u8,
     pub led_gpio: u8,
     pub active_low: bool,
+    pub restore_mode: u8,
     pub target_node: u8,
     pub target_ep: u8,
 }
@@ -358,9 +359,13 @@ where
                         ep.rx_gpio = 255;
                         ep.led_gpio = 255;
                         ep.active_low = true;
+                        ep.restore_mode = 0;
                         ep.target_node = default_node;
                         ep.target_ep = 0;
                     } else {
+                        if t != 2 {
+                            ep.restore_mode = 0;
+                        }
                         if t != 3 {
                             ep.rx_gpio = 255;
                         }
@@ -487,6 +492,7 @@ fn serialize_config(cfg: &PortalConfig, out: &mut [u8]) -> usize {
             let _ = writeln!(w, "ep{}_led={}", idx, ep.led_gpio);
         }
         let _ = writeln!(w, "ep{}_inv={}", idx, ep.active_low as u8);
+        let _ = writeln!(w, "ep{}_rst={}", idx, ep.restore_mode);
         let _ = writeln!(w, "ep{}_tnode={}", idx, ep.target_node);
         let _ = writeln!(w, "ep{}_tep={}", idx, ep.target_ep);
     }
@@ -547,6 +553,10 @@ fn apply_form_body(cfg: &mut PortalConfig, body: &[u8]) {
                         }
                     } else if k.ends_with("_inv") {
                         cfg.endpoints[idx].active_low = v != "0";
+                    } else if k.ends_with("_rst") {
+                        if let Ok(r) = v.parse::<u8>() {
+                            cfg.endpoints[idx].restore_mode = if r <= 2 { r } else { 0 };
+                        }
                     } else if k.ends_with("_tnode") {
                         if let Ok(n) = v.parse::<u8>() {
                             cfg.endpoints[idx].target_node = n;
@@ -653,13 +663,15 @@ fn serialize_remote_blob(
     for i in 0..8 {
         let off = 36 + i * 6;
         let idx = i + 1;
-        let kind = blob[off] & 0x7F;
+        let kind = blob[off] & 0x07;
+        let rst = (blob[off] >> 3) & 0x03;
         let active_low = (blob[off] & 0x80) != 0;
         let _ = writeln!(w, "ep{}_type={}", idx, kind);
         let _ = writeln!(w, "ep{}_pin={}", idx, blob[off + 1]);
         let _ = writeln!(w, "ep{}_rx={}", idx, blob[off + 2]);
         let _ = writeln!(w, "ep{}_led={}", idx, blob[off + 3]);
         let _ = writeln!(w, "ep{}_inv={}", idx, active_low as u8);
+        let _ = writeln!(w, "ep{}_rst={}", idx, if rst <= 2 { rst } else { 0 });
         let _ = writeln!(w, "ep{}_tnode={}", idx, blob[off + 4]);
         let _ = writeln!(w, "ep{}_tep={}", idx, blob[off + 5]);
     }
@@ -682,6 +694,7 @@ fn parse_remote_save_body(
         rx_gpio: 255,
         led_gpio: 255,
         active_low: true,
+        restore_mode: 0,
         target_node,
         target_ep: 0,
     }; 8];
@@ -723,6 +736,10 @@ fn parse_remote_save_body(
                         }
                     } else if k.ends_with("_inv") {
                         eps[idx].active_low = v != "0";
+                    } else if k.ends_with("_rst") {
+                        if let Ok(r) = v.parse::<u8>() {
+                            eps[idx].restore_mode = if r <= 2 { r } else { 0 };
+                        }
                     } else if k.ends_with("_tnode") {
                         if let Ok(n) = v.parse::<u8>() {
                             eps[idx].target_node = n;
@@ -763,13 +780,14 @@ fn parse_remote_save_body(
             let rx = if t == 3 { ep.rx_gpio } else { 255 };
             let led = if t == 1 { ep.led_gpio } else { 255 };
             let al = if t == 2 { ep.active_low } else { true };
+            let rst = if t == 2 { ep.restore_mode & 0x03 } else { 0 };
             let tnode = if t == 1 || t == 4 {
                 if ep.target_node == 0 { target_node } else { ep.target_node }
             } else {
                 target_node
             };
             let tep = if t == 1 || t == 4 { ep.target_ep } else { 0 };
-            blob[off] = (t & 0x7F) | if al { 0x80 } else { 0 };
+            blob[off] = (t & 0x07) | (rst << 3) | if al { 0x80 } else { 0 };
             blob[off + 1] = ep.gpio;
             blob[off + 2] = rx;
             blob[off + 3] = led;

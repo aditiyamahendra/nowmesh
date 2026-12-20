@@ -321,6 +321,8 @@ function buildEndpoints(){
         <select id="ep${i}_rx" style="width:190px;text-align:left">${pinOpts}</select></div>
       <div class="row" id="ep_inv_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_inv">Trigger polarity</label><span class="hint">Optocoupler boards = Active-Low</span></div>
         <select id="ep${i}_inv" style="width:190px;text-align:left"><option value="1">Active-Low (GND)</option><option value="0">Active-High (3.3V)</option></select></div>
+      <div class="row" id="ep_rst_row_${i}" style="display:none"><div><label class="lbl" for="ep${i}_rst">Power-on state</label><span class="hint">Restore Last writes flash after 3s idle</span></div>
+        <select id="ep${i}_rst" style="width:190px;text-align:left"><option value="0">Always Off</option><option value="1">Always On</option><option value="2">Restore Last</option></select></div>
       <div class="row col" id="ep_tnode_row_${i}" style="display:none"><div class="row-between"><div><label class="lbl" for="ep${i}_tnode_sel">Target node</label><span class="hint">Peer or Custom ID for offline nodes</span></div>
         <select id="ep${i}_tnode_sel" style="width:190px;text-align:left" onchange="onTnodeSel(${i},this.value)"></select></div>
         <div class="row-between" id="ep_tnode_cust_${i}" style="display:none"><label class="hint" for="ep${i}_tnode" style="margin:0">Node ID (1–254, 0 = local)</label>
@@ -369,7 +371,7 @@ function startIdleTimer(){if(idleIv)clearInterval(idleIv);idleIv=setInterval(tic
 function setTab(n){['mesh','ep','net'].forEach(t=>{const a=t===n;$('tab-'+t).setAttribute('aria-selected',a);$('panel-'+t).classList.toggle('active',a)})}
 function toggleEp(i){openEp=openEp===i?0:i;for(let k=1;k<=8;k++){const o=k===openEp;$('ep_card_'+k).classList.toggle('open',o);$('ep_card_'+k).querySelector('.ep-head').setAttribute('aria-expanded',o)}}
 function addEp(){for(let i=1;i<=8;i++)if(!isVisible(i)){shown[i]=true;refreshAll();if(openEp!==i)toggleEp(i);$('ep_card_'+i).scrollIntoView({block:'center',behavior:'smooth'});return}}
-function removeEp(i){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value=curNode();$(`ep${i}_tep`).value='0';delete customTnode[i];shown[i]=false;clearFieldErr($(`ep${i}_led`));clearFieldErr($(`ep${i}_tnode`));if(openEp===i)toggleEp(i);refreshAll()}
+function removeEp(i){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_rst`).value='0';$(`ep${i}_tnode`).value=curNode();$(`ep${i}_tep`).value='0';delete customTnode[i];shown[i]=false;clearFieldErr($(`ep${i}_led`));clearFieldErr($(`ep${i}_tnode`));if(openEp===i)toggleEp(i);refreshAll()}
 function isVisible(i){return $(`ep${i}_type`).value!=='0'||!!shown[i]}
 function onProfChange(i){
   const pf=$(`ep${i}_prof`).value;
@@ -474,6 +476,7 @@ function getState(){
     s[`ep${i}_rx`]=t==='3'?($(`ep${i}_rx`).value||'255'):'255';
     s[`ep${i}_led`]=(isMom&&$(`ep${i}_ind`).checked)?($(`ep${i}_led`).value||'255'):'255';
     s[`ep${i}_inv`]=t==='2'?$(`ep${i}_inv`).value:'1';
+    s[`ep${i}_rst`]=t==='2'?$(`ep${i}_rst`).value:'0';
     s[`ep${i}_tnode`]=isSw?(tnRaw===''?myNode:tnRaw):myNode;
     s[`ep${i}_tep`]=isSw?$(`ep${i}_tep`).value:'0';
   }
@@ -502,7 +505,7 @@ const epTxt=(s,i)=>{
   const t=s[`ep${i}_type`],p=s[`ep${i}_pin`]==='255'?'—':s[`ep${i}_pin`];
   if(t==='0')return'not set up';
   if(t==='3')return`Power meter on TX ${p} / RX ${s[`ep${i}_rx`]==='255'?'—':s[`ep${i}_rx`]}`;
-  if(t==='2')return`Relay on GPIO ${p} (${s[`ep${i}_inv`]==='0'?'Active-High':'Active-Low'})`;
+  if(t==='2'){const rm=s[`ep${i}_rst`]==='1'?'Always On':s[`ep${i}_rst`]==='2'?'Restore':'Always Off';return`Relay on GPIO ${p} (${s[`ep${i}_inv`]==='0'?'Active-High':'Active-Low'} · ${rm})`;}
   const myNode=isRemote()?String(targetNode):(s.node_id||'1'),tn=s[`ep${i}_tnode`],tep=s[`ep${i}_tep`];
   const isLocal=tn==='0'||tn===myNode;
   const tgt=tep==='0'?'HA only':(isLocal?`Local EP${tep}`:`Node ${tn} EP${tep}`);
@@ -652,6 +655,7 @@ function refreshAll(){
     $('ep_pin_row_'+i).style.display=on?'flex':'none';
     $('ep_rx_row_'+i).style.display=isPm?'flex':'none';
     $('ep_inv_row_'+i).style.display=isRl?'flex':'none';
+    $('ep_rst_row_'+i).style.display=isRl?'flex':'none';
     $('ep_tnode_row_'+i).style.display=isSw?'flex':'none';
     $('ep_tep_row_'+i).style.display=isSw?'flex':'none';
     $('ep_ind_row_'+i).style.display=isMom?'flex':'none';
@@ -761,7 +765,7 @@ function loadConfig(onDone){
   if(cfgRetryT){clearTimeout(cfgRetryT);cfgRetryT=null;}
   cfgLoading=true;cfgLoaded=false;snap=null;setCfgBanner(false);
   SIMPLE.forEach(k=>{if(k.endsWith('_pass'))$(k).value=''});$('device_name').value=localName;shown={};customTnode={};
-  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value='1';$(`ep${i}_tep`).value='0'}
+  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_rst`).value='0';$(`ep${i}_tnode`).value='1';$(`ep${i}_tep`).value='0'}
   refreshAll();
   const delays=[350,600,900];
   const finish=ok=>{
@@ -842,6 +846,7 @@ function doSave(){
       lines.push(`ep${i}_rx=${s[`ep${i}_rx`]}`);
       lines.push(`ep${i}_led=${s[`ep${i}_led`]}`);
       lines.push(`ep${i}_inv=${s[`ep${i}_inv`]}`);
+      lines.push(`ep${i}_rst=${s[`ep${i}_rst`]}`);
       lines.push(`ep${i}_tnode=${s[`ep${i}_tnode`]}`);
       lines.push(`ep${i}_tep=${s[`ep${i}_tep`]}`);
     }
@@ -1053,7 +1058,7 @@ function onTargetChange(next){
 }
 function resetEpControls(defNode){
   shown={};customTnode={};
-  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_tnode`).value=defNode;$(`ep${i}_tep`).value='0'}
+  for(let i=1;i<=8;i++){$(`ep${i}_type`).value='0';$(`ep${i}_prof`).value='0';$(`ep${i}_swtype`).value='1';$(`ep${i}_pin`).value='255';$(`ep${i}_rx`).value='255';$(`ep${i}_ind`).checked=false;$(`ep${i}_led`).value='255';$(`ep${i}_inv`).value='1';$(`ep${i}_rst`).value='0';$(`ep${i}_tnode`).value=defNode;$(`ep${i}_tep`).value='0'}
 }
 function applyEpLine(k,v){
   const el=$(k);if(!el)return;
@@ -1120,6 +1125,7 @@ function doRemoteSave(){
       lines.push(`ep${i}_rx=${s[`ep${i}_rx`]}`);
       lines.push(`ep${i}_led=${s[`ep${i}_led`]}`);
       lines.push(`ep${i}_inv=${s[`ep${i}_inv`]}`);
+      lines.push(`ep${i}_rst=${s[`ep${i}_rst`]}`);
       lines.push(`ep${i}_tnode=${s[`ep${i}_tnode`]}`);
       lines.push(`ep${i}_tep=${s[`ep${i}_tep`]}`);
     }

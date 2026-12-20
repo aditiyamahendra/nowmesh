@@ -364,6 +364,7 @@ impl<'d> EndpointEngine<'d> {
                         if now >= deadline {
                             slot.relay.pulse_deadline = None;
                             slot.relay.is_on = false;
+                            crate::ha_mqtt::set_relay_state(ep_num, false);
                             if let Some(out) = slot.output.as_mut() {
                                 EndpointSlot::apply_relay_level(out, active_low, false);
                             }
@@ -472,6 +473,7 @@ impl<'d> EndpointEngine<'d> {
                         if let Some(out) = slot.output.as_mut() {
                             EndpointSlot::apply_relay_level(out, active_low, slot.relay.is_on);
                         }
+                        crate::ha_mqtt::set_relay_state(ep_num, slot.relay.is_on);
                         let _ = out_cmds.push(OutboundCommand {
                             src_ep: ep_num,
                             dst_node: BROADCAST_NODE,
@@ -528,6 +530,7 @@ pub fn build_endpoints<'d>(
     cfg: &NodeConfig,
     mut pins: [Option<AnyPin<'d>>; 22],
     mut uart1: Option<UART1<'d>>,
+    saved_relay_mask: u8,
 ) -> EndpointEngine<'d> {
     use esp_hal::gpio::{InputConfig, OutputConfig, Pull};
 
@@ -572,13 +575,15 @@ pub fn build_endpoints<'d>(
                 relay_gpio,
                 active_low,
                 restore_mode,
-                ..
+                pulse_ms,
             } => {
                 if let Some(rp) = pins.get_mut(relay_gpio as usize).and_then(Option::take) {
                     let initial_on = match restore_mode {
                         crate::config::RestoreMode::AlwaysOn => true,
-                        crate::config::RestoreMode::AlwaysOff
-                        | crate::config::RestoreMode::RestoreLast => false,
+                        crate::config::RestoreMode::AlwaysOff => false,
+                        crate::config::RestoreMode::RestoreLast => {
+                            pulse_ms == 0 && (saved_relay_mask & (1u8 << idx)) != 0
+                        }
                     };
                     let initial_level = match (initial_on, active_low) {
                         (true, true) | (false, false) => Level::Low,
@@ -587,6 +592,7 @@ pub fn build_endpoints<'d>(
                     let output = Output::new(rp, initial_level, OutputConfig::default());
                     slots[idx] =
                         EndpointSlot::init_binary_out(profile, output, active_low, initial_on);
+                    crate::ha_mqtt::set_relay_state(ep_num, initial_on);
                 }
             }
             EndpointProfile::PowerMeter {

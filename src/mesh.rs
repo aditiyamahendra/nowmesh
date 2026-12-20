@@ -62,14 +62,32 @@ impl MeshRouter {
         (self.seen_nodes[(id / 8) as usize] & (1 << (id % 8))) != 0
     }
 
-    /// Returns the lowest unused node ID in `1..=254` based on observed traffic.
+    /// Returns the lowest unused node ID, scanning `2..=254` before falling back to `1`.
+    // shortcut: reserves ID 1 last to avoid colliding with an unreachable gateway; split sponsors can still collide on 2..=254.
     pub fn suggest_free_node_id(&self) -> Option<u8> {
-        for id in 1u8..=254 {
+        for id in 2u8..=254 {
             if !self.is_node_seen(id) {
                 return Some(id);
             }
         }
-        None
+        if !self.is_node_seen(1) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    /// Returns `Some((local_epoch, local_tx_seq))` when an incoming frame shares our
+    /// `net_id` and `my_id` but cannot match a frame sent in this boot session.
+    pub fn detect_id_conflict(&self, frame: &MeshFrame) -> Option<(u8, u32)> {
+        if frame.net_id == self.net_id
+            && frame.origin_id == self.my_id
+            && (frame.epoch != self.epoch || frame.seq_num == 0 || frame.seq_num >= self.tx_seq)
+        {
+            Some((self.epoch, self.tx_seq))
+        } else {
+            None
+        }
     }
 
     /// Builds an outbound frame stamped with this node's origin, boot epoch,
